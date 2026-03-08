@@ -1,0 +1,147 @@
+const express = require('express');
+const bcrypt = require('bcryptjs');
+const { v4: uuidv4 } = require('uuid');
+const fs = require('fs');
+const path = require('path');
+const User = require('../models/User');
+const Image = require('../models/Image');
+const Folder = require('../models/Folder');
+const authMiddleware = require('../middleware/auth');
+const adminMiddleware = require('../middleware/admin');
+
+const router = express.Router();
+
+// All admin routes require auth + admin role
+router.use(authMiddleware, adminMiddleware);
+
+// ─── GET /api/admin/users — list all users with image count ───────────────────
+router.get('/users', async (req, res) => {
+    try {
+        const users = await User.find({}, '-password').sort({ createdAt: -1 });
+
+        // Attach image count per user
+        const usersWithCount = await Promise.all(
+            users.map(async (u) => {
+                const imageCount = await Image.countDocuments({ userId: u.userId });
+                return {
+                    _id: u._id,
+                    username: u.username,
+                    email: u.email,
+                    userId: u.userId,
+                    role: u.role,
+                    createdAt: u.createdAt,
+                    imageCount,
+                };
+            })
+        );
+
+        res.json(usersWithCount);
+    } catch (err) {
+        console.error('Admin list users error:', err);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
+// ─── POST /api/admin/users — create a new user ────────────────────────────────
+router.post('/users', async (req, res) => {
+    try {
+        const { username, email, password, role } = req.body;
+
+        if (!username || !email || !password) {
+            return res.status(400).json({ message: 'Username, email, and password are required' });
+        }
+        if (password.length < 6) {
+            return res.status(400).json({ message: 'Password must be at least 6 characters' });
+        }
+
+        const existing = await User.findOne({ $or: [{ email }, { username }] });
+        if (existing) {
+            return res.status(409).json({ message: 'Username or email already exists' });
+        }
+
+        const hashedPassword = await bcrypt.hash(password, 12);
+        const userId = uuidv4();
+        const assignedRole = role === 'admin' ? 'admin' : 'user';
+
+        const user = new User({ username, email, password: hashedPassword, userId, role: assignedRole });
+        await user.save();
+
+        // Create per-user upload folder
+        const userFolder = path.join(__dirname, '..', 'uploads', userId);
+        if (!fs.existsSync(userFolder)) {
+            fs.mkdirSync(userFolder, { recursive: true });
+        }
+
+        res.status(201).json({
+            message: 'User created successfully',
+            user: {
+                _id: user._id,
+                username: user.username,
+                email: user.email,
+                userId: user.userId,
+                role: user.role,
+                createdAt: user.createdAt,
+                imageCount: 0,
+            },
+        });
+    } catch (err) {
+        console.error('Admin create user error:', err);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
+// ─── PUT /api/admin/users/:id/password — reset a user's password ──────────────
+router.put('/users/:id/password', async (req, res) => {
+    try {
+        const { password } = req.body;
+        if (!password || password.length < 6) {
+            return res.status(400).json({ message: 'Password must be at least 6 characters' });
+        }
+
+        const user = await User.findById(req.params.id);
+        if (!user) return res.status(404).json({ message: 'User not found' });
+
+        user.password = await bcrypt.hash(password, 12);
+        await user.save();
+
+        res.json({ message: 'Password updated successfully' });
+    } catch (err) {
+        console.error('Admin reset password error:', err);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
+// ─── DELETE /api/admin/users/:id — delete user + all their data ───────────────
+router.delete('/users/:id', async (req, res) => {
+    try {
+        // Prevent self-deletion
+        if (req.params.id === String(req.user._id)) {
+            return res.status(400).json({ message: 'You cannot delete your own account' });
+        }
+
+        const user = await User.findById(req.params.id);
+        if (!user) return res.status(404).json({ message: 'User not found' });
+
+        // Delete all images from DB
+        await Image.deleteMany({ userId: user.userId });
+
+        // Delete all folders from DB
+        await Folder.deleteMany({ userId: user.userId });
+
+        // Delete upload folder from disk
+        const userFolder = path.join(__dirname, '..', 'uploads', user.userId);
+        if (fs.existsSync(userFolder)) {
+            fs.rmSync(userFolder, { recursive: true, force: true });
+        }
+
+        // Delete user
+        await User.findByIdAndDelete(req.params.id);
+
+        res.json({ message: `User "${user.username}" deleted successfully` });
+    } catch (err) {
+        console.error('Admin delete user error:', err);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
+module.exports = router;
