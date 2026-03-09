@@ -26,7 +26,7 @@ const fileFilter = (req, file, cb) => {
     allowed.includes(file.mimetype) ? cb(null, true) : cb(new Error('Only image files are allowed'), false);
 };
 
-const upload = multer({ storage, fileFilter, limits: { fileSize: 10 * 1024 * 1024 } });
+const upload = multer({ storage, fileFilter, limits: { fileSize: 20 * 1024 * 1024 } });
 
 // Multer error-aware middleware wrapper
 const uploadMiddleware = (req, res, next) => {
