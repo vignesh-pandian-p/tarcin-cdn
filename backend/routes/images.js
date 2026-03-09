@@ -28,8 +28,21 @@ const fileFilter = (req, file, cb) => {
 
 const upload = multer({ storage, fileFilter, limits: { fileSize: 10 * 1024 * 1024 } });
 
+// Multer error-aware middleware wrapper
+const uploadMiddleware = (req, res, next) => {
+    upload.single('image')(req, res, (err) => {
+        if (err) {
+            if (err.code === 'LIMIT_FILE_SIZE') {
+                return res.status(413).json({ message: 'File too large. Maximum size is 10 MB.' });
+            }
+            return res.status(400).json({ message: err.message || 'Upload error' });
+        }
+        next();
+    });
+};
+
 // POST /api/images/upload
-router.post('/upload', authMiddleware, upload.single('image'), async (req, res) => {
+router.post('/upload', authMiddleware, uploadMiddleware, async (req, res) => {
     try {
         if (!req.file) return res.status(400).json({ message: 'No image file provided' });
 
