@@ -1,0 +1,36 @@
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { ProtectedRoute } from './components/ProtectedRoute.jsx'
+import LoginView from './views/LoginView.jsx'
+import DashboardView from './views/DashboardView.jsx'
+import AdminView from './views/AdminView.jsx'
+
+function App() {
+    return (
+        <BrowserRouter>
+            <Routes>
+                {/* Redirect root to dashboard */}
+                <Route path="/" element={<Navigate to="/dashboard" replace />} />
+
+                {/* Guest-only routes */}
+                <Route element={<ProtectedRoute requiresGuest />}>
+                    <Route path="/login" element={<LoginView />} />
+                </Route>
+
+                {/* Auth-required routes */}
+                <Route element={<ProtectedRoute requiresAuth />}>
+                    <Route path="/dashboard" element={<DashboardView />} />
+                    
+                    {/* Admin-only route */}
+                    <Route element={<ProtectedRoute requiresAdmin />}>
+                        <Route path="/admin" element={<AdminView />} />
+                    </Route>
+                </Route>
+
+                {/* Catch-all redirect */}
+                <Route path="*" element={<Navigate to="/dashboard" replace />} />
+            </Routes>
+        </BrowserRouter>
+    )
+}
+
+export default App

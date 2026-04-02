@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { useAuthStore } from '../stores/auth'
+import { useAuthStore } from '../stores/useAuthStore'
 
 const api = axios.create({
     baseURL: 'http://localhost:5000/api',
@@ -8,9 +8,9 @@ const api = axios.create({
 
 // Request interceptor — attach token
 api.interceptors.request.use((config) => {
-    const authStore = useAuthStore()
-    if (authStore.token) {
-        config.headers.Authorization = `Bearer ${authStore.token}`
+    const { token } = useAuthStore.getState()
+    if (token) {
+        config.headers.Authorization = `Bearer ${token}`
     }
     return config
 })
@@ -20,8 +20,8 @@ api.interceptors.response.use(
     (response) => response,
     (error) => {
         if (error.response?.status === 401) {
-            const authStore = useAuthStore()
-            authStore.logout()
+            const { logout } = useAuthStore.getState()
+            logout()
             window.location.href = '/login'
         }
         return Promise.reject(error)
