@@ -8,13 +8,14 @@ const authRoutes = require('./routes/auth');
 const imageRoutes = require('./routes/images');
 const folderRoutes = require('./routes/folders');
 const adminRoutes = require('./routes/admin');
+const trashRoutes = require('./routes/trash');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
 
 // Middleware
 app.use(cors({
-    origin: ['http://localhost:5173', 'http://127.0.0.1:5173', 'https://cdn.tarcin.com'],
+    origin: ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:5174', 'https://cdn.tarcin.com'],
     credentials: true,
 }));
 app.use(express.json({ limit: '50mb' }));
@@ -28,6 +29,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/images', imageRoutes);
 app.use('/api/folders', folderRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/trash', trashRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => {

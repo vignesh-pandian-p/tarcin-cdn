@@ -4,7 +4,7 @@ const { v4: uuidv4 } = require('uuid');
 const fs = require('fs');
 const path = require('path');
 const User = require('../models/User');
-const Image = require('../models/Image');
+const Asset = require('../models/Asset');
 const Folder = require('../models/Folder');
 const authMiddleware = require('../middleware/auth');
 const adminMiddleware = require('../middleware/admin');
@@ -14,15 +14,15 @@ const router = express.Router();
 // All admin routes require auth + admin role
 router.use(authMiddleware, adminMiddleware);
 
-// ─── GET /api/admin/users — list all users with image count ───────────────────
+// ─── GET /api/admin/users — list all users with asset count ───────────────────
 router.get('/users', async (req, res) => {
     try {
         const users = await User.find({}, '-password').sort({ createdAt: -1 });
 
-        // Attach image count per user
+        // Attach asset count per user
         const usersWithCount = await Promise.all(
             users.map(async (u) => {
-                const imageCount = await Image.countDocuments({ userId: u.userId });
+                const fileCount = await Asset.countDocuments({ userId: u.userId });
                 return {
                     _id: u._id,
                     username: u.username,
@@ -30,7 +30,9 @@ router.get('/users', async (req, res) => {
                     userId: u.userId,
                     role: u.role,
                     createdAt: u.createdAt,
-                    imageCount,
+                    fileCount,
+                    usedBytes: u.usedBytes || 0,
+                    quotaBytes: u.quotaBytes || (500 * 1024 * 1024),
                 };
             })
         );
@@ -81,7 +83,7 @@ router.post('/users', async (req, res) => {
                 userId: user.userId,
                 role: user.role,
                 createdAt: user.createdAt,
-                imageCount: 0,
+                fileCount: 0,
             },
         });
     } catch (err) {
@@ -122,8 +124,8 @@ router.delete('/users/:id', async (req, res) => {
         const user = await User.findById(req.params.id);
         if (!user) return res.status(404).json({ message: 'User not found' });
 
-        // Delete all images from DB
-        await Image.deleteMany({ userId: user.userId });
+        // Delete all assets from DB
+        await Asset.deleteMany({ userId: user.userId });
 
         // Delete all folders from DB
         await Folder.deleteMany({ userId: user.userId });
@@ -140,6 +142,79 @@ router.delete('/users/:id', async (req, res) => {
         res.json({ message: `User "${user.username}" deleted successfully` });
     } catch (err) {
         console.error('Admin delete user error:', err);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
+// ─── PUT /api/admin/users/:id/quota — update a user's storage quota ───────────
+router.put('/users/:id/quota', async (req, res) => {
+    try {
+        const { quotaBytes } = req.body;
+        if (quotaBytes === undefined || typeof quotaBytes !== 'number' || quotaBytes < 0) {
+            return res.status(400).json({ message: 'Valid quotaBytes is required' });
+        }
+
+        const user = await User.findById(req.params.id);
+        if (!user) return res.status(404).json({ message: 'User not found' });
+
+        user.quotaBytes = quotaBytes;
+        await user.save();
+
+        res.json({
+            message: 'Quota updated successfully',
+            quotaBytes: user.quotaBytes,
+        });
+    } catch (err) {
+        console.error('Admin update quota error:', err);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
+// ─── POST /api/admin/users/:id/recalculate — recalculate storage for one user ──
+router.post('/users/:id/recalculate', async (req, res) => {
+    try {
+        const user = await User.findById(req.params.id);
+        if (!user) return res.status(404).json({ message: 'User not found' });
+
+        // Sum sizes of all NON-trashed assets in DB for this user
+        const result = await Asset.aggregate([
+            { $match: { userId: user.userId, isTrashed: { $ne: true } } },
+            { $group: { _id: null, total: { $sum: '$size' } } }
+        ]);
+        const realUsedBytes = result[0]?.total || 0;
+
+        await User.findByIdAndUpdate(req.params.id, { $set: { usedBytes: realUsedBytes } });
+
+        res.json({
+            message: `Storage recalculated for ${user.username}`,
+            userId: user.userId,
+            usedBytes: realUsedBytes,
+        });
+    } catch (err) {
+        console.error('Recalculate storage error:', err);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
+// ─── POST /api/admin/recalculate-all — recalculate storage for ALL users ──────
+router.post('/recalculate-all', async (req, res) => {
+    try {
+        const users = await User.find({});
+        const results = [];
+
+        for (const user of users) {
+            const agg = await Asset.aggregate([
+                { $match: { userId: user.userId, isTrashed: { $ne: true } } },
+                { $group: { _id: null, total: { $sum: '$size' } } }
+            ]);
+            const realUsedBytes = agg[0]?.total || 0;
+            await User.findByIdAndUpdate(user._id, { $set: { usedBytes: realUsedBytes } });
+            results.push({ username: user.username, userId: user.userId, usedBytes: realUsedBytes });
+        }
+
+        res.json({ message: `Recalculated storage for ${results.length} user(s)`, results });
+    } catch (err) {
+        console.error('Recalculate all storage error:', err);
         res.status(500).json({ message: 'Server error' });
     }
 });

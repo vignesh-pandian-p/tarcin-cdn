@@ -2,26 +2,29 @@ import React, { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuthStore } from '../stores/useAuthStore'
 import api from '../api/axios'
+import toast from 'react-hot-toast'
 import {
   ImageIcon, LogOut, Shield, Users, User, UserCheck, UserPlus, LayoutGrid,
-  Loader2, AlertCircle, Trash2, KeyRound, Mail, Lock
+  Loader2, AlertCircle, Trash2, KeyRound, Mail, Lock, HardDrive, File, RefreshCw
 } from 'lucide-react'
 
 const AdminView = () => {
     const navigate = useNavigate()
-    const { user: currentUser, logout } = useAuthStore()
+    const authStore = useAuthStore()
+    const currentUser = authStore.user
+    const logout = authStore.logout
 
     const [users, setUsers] = useState([])
     const [loading, setLoading] = useState(false)
     const [error, setError] = useState('')
 
-    const totalImages = useMemo(() => users.reduce((a, u) => a + (u.imageCount || 0), 0), [users])
+    const totalFiles = useMemo(() => users.reduce((a, u) => a + (u.fileCount || 0), 0), [users])
 
     const [modal, setModal] = useState({
-        createUser: false, resetPassword: false, deleteUser: false,
+        createUser: false, resetPassword: false, deleteUser: false, updateQuota: false,
         targetUser: null, error: '', loading: false,
     })
-    const [form, setForm] = useState({ username: '', email: '', password: '', role: 'user', newPassword: '' })
+    const [form, setForm] = useState({ username: '', email: '', password: '', role: 'user', newPassword: '', quotaMB: 500 })
 
     const handleInputChange = (e) => {
         const { name, value } = e.target
@@ -30,10 +33,10 @@ const AdminView = () => {
 
     const closeModals = () => {
         setModal({
-            createUser: false, resetPassword: false, deleteUser: false,
+            createUser: false, resetPassword: false, deleteUser: false, updateQuota: false,
             targetUser: null, error: '', loading: false,
         })
-        setForm({ username: '', email: '', password: '', role: 'user', newPassword: '' })
+        setForm({ username: '', email: '', password: '', role: 'user', newPassword: '', quotaMB: 500 })
     }
 
     async function fetchUsers() {
@@ -42,7 +45,9 @@ const AdminView = () => {
             const { data } = await api.get('/admin/users')
             setUsers(data)
         } catch (err) {
-            setError(err.response?.data?.message || 'Failed to load users')
+            const msg = err.response?.data?.message || 'Failed to load users'
+            setError(msg)
+            toast.error(msg)
         } finally {
             setLoading(false)
         }
@@ -60,9 +65,12 @@ const AdminView = () => {
                 password: form.password, role: form.role,
             })
             setUsers(prev => [data.user, ...prev])
+            toast.success("User created")
             closeModals()
         } catch (err) {
-            setModal(prev => ({ ...prev, error: err.response?.data?.message || 'Failed to create user', loading: false }))
+            const msg = err.response?.data?.message || 'Failed to create user'
+            setModal(prev => ({ ...prev, error: msg, loading: false }))
+            toast.error(msg)
         }
     }
 
@@ -74,9 +82,12 @@ const AdminView = () => {
         setModal(prev => ({ ...prev, loading: true, error: '' }))
         try {
             await api.put(`/admin/users/${modal.targetUser._id}/password`, { password: form.newPassword })
+            toast.success("Password reset successful")
             closeModals()
         } catch (err) {
-            setModal(prev => ({ ...prev, error: err.response?.data?.message || 'Failed to reset password', loading: false }))
+            const msg = err.response?.data?.message || 'Failed to reset password'
+            setModal(prev => ({ ...prev, error: msg, loading: false }))
+            toast.error(msg)
         }
     }
 
@@ -86,10 +97,48 @@ const AdminView = () => {
         try {
             await api.delete(`/admin/users/${modal.targetUser._id}`)
             setUsers(prev => prev.filter(u => u._id !== modal.targetUser._id))
+            toast.success("User deleted")
             closeModals()
         } catch (err) {
-            setModal(prev => ({ ...prev, error: err.response?.data?.message || 'Failed to delete user', loading: false }))
+            const msg = err.response?.data?.message || 'Failed to delete user'
+            setModal(prev => ({ ...prev, error: msg, loading: false }))
+            toast.error(msg)
         }
+    }
+
+    const openUpdateQuota = (u) => {
+        const mb = Math.round((u.quotaBytes || 524288000) / (1024 * 1024))
+        setForm(prev => ({ ...prev, quotaMB: mb }))
+        setModal(prev => ({ ...prev, updateQuota: true, targetUser: u }))
+    }
+    async function submitUpdateQuota() {
+        const bytes = parseInt(form.quotaMB) * 1024 * 1024
+        if (isNaN(bytes) || bytes < 0) {
+            setModal(prev => ({ ...prev, error: 'Please enter a valid number' })); return
+        }
+        setModal(prev => ({ ...prev, loading: true, error: '' }))
+        try {
+            const { data } = await api.put(`/admin/users/${modal.targetUser._id}/quota`, { quotaBytes: bytes })
+            setUsers(prev => prev.map(u => u._id === modal.targetUser._id ? { ...u, quotaBytes: data.quotaBytes } : u))
+            if (currentUser?.userId === modal.targetUser.userId) {
+                authStore.fetchMe()
+            }
+            
+            toast.success("Quota updated")
+            closeModals()
+        } catch (err) {
+            const msg = err.response?.data?.message || 'Failed to update quota'
+            setModal(prev => ({ ...prev, error: msg, loading: false }))
+            toast.error(msg)
+        }
+    }
+
+    function formatBytes(bytes) {
+        if (!bytes || bytes === 0) return '0 B'
+        const k = 1024
+        const sizes = ['B', 'KB', 'MB', 'GB', 'TB']
+        const i = Math.floor(Math.log(bytes) / Math.log(k))
+        return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i]
     }
 
     function formatDate(d) {
@@ -154,10 +203,10 @@ const AdminView = () => {
                         </div>
                     </div>
                     <div className="admin-stat-card">
-                        <ImageIcon size={18} className="admin-stat-icon admin-stat-icon--amber" />
+                        <File size={18} className="admin-stat-icon admin-stat-icon--amber" />
                         <div>
-                            <div className="admin-stat-value">{totalImages}</div>
-                            <div className="admin-stat-label">Total Images</div>
+                            <div className="admin-stat-value">{totalFiles}</div>
+                            <div className="admin-stat-label">Total Files</div>
                         </div>
                     </div>
                 </div>
@@ -185,7 +234,8 @@ const AdminView = () => {
                                     <th>User</th>
                                     <th>Email</th>
                                     <th>Role</th>
-                                    <th>Images</th>
+                                    <th>Files</th>
+                                    <th>Storage Usage</th>
                                     <th>Joined</th>
                                     <th>Actions</th>
                                 </tr>
@@ -196,7 +246,7 @@ const AdminView = () => {
                                         <td className="fm-name-cell">
                                             <div className="admin-avatar-sm">{u.username[0].toUpperCase()}</div>
                                             <span style={{ fontWeight: 600 }}>{u.username}</span>
-                                            {u._id === currentUser?._id && <span className="admin-you-badge">you</span>}
+                                            {u.userId === currentUser?.userId && <span className="admin-you-badge">you</span>}
                                         </td>
                                         <td style={{ color: 'var(--text-muted)', fontSize: '13px' }}>{u.email}</td>
                                         <td>
@@ -206,15 +256,33 @@ const AdminView = () => {
                                             </span>
                                         </td>
                                         <td>
-                                            <span className="fm-badge image">{u.imageCount || 0}</span>
+                                            <span className="fm-badge">{u.fileCount || 0}</span>
+                                        </td>
+                                        <td>
+                                            <div className="admin-storage-cell">
+                                                <div className="admin-storage-info">
+                                                    <span>{formatBytes(u.usedBytes || 0)}</span>
+                                                    <span className="separator">/</span>
+                                                    <span>{formatBytes(u.quotaBytes || 524288000)}</span>
+                                                </div>
+                                                <div className="admin-progress-bar">
+                                                    <div 
+                                                        className={`admin-progress-fill ${((u.usedBytes || 0) / (u.quotaBytes || 524288000)) > 0.9 ? 'danger' : ''}`}
+                                                        style={{ width: `${Math.min(100, ((u.usedBytes || 0) / (u.quotaBytes || 524288000)) * 100)}%` }}
+                                                    ></div>
+                                                </div>
+                                            </div>
                                         </td>
                                         <td style={{ fontSize: '12.5px', color: 'var(--text-muted)' }}>{formatDate(u.createdAt)}</td>
                                         <td className="fm-actions-cell">
+                                            <button className="fm-icon-btn" title="Set Storage Quota" onClick={() => openUpdateQuota(u)}>
+                                                <HardDrive size={13} />
+                                            </button>
                                             <button className="fm-icon-btn" title="Reset Password" onClick={() => openResetPassword(u)}>
                                                 <KeyRound size={13} />
                                             </button>
                                             <button className="fm-icon-btn danger" title="Delete User"
-                                                disabled={u._id === currentUser?._id}
+                                                disabled={u.userId === currentUser?.userId}
                                                 onClick={() => openDeleteUser(u)}>
                                                 <Trash2 size={13} />
                                             </button>
@@ -303,7 +371,7 @@ const AdminView = () => {
                         <div className="fm-modal-body">
                             <p className="fm-modal-sub">
                                 Permanently delete <strong>{modal.targetUser?.username}</strong>?<br/>
-                                This will remove their account, <strong>all {modal.targetUser?.imageCount || 0} image(s)</strong>, and their upload folder.
+                                This will remove their account, <strong>all {modal.targetUser?.fileCount || 0} file(s)</strong>, and their upload folder.
                             </p>
                             {modal.error && <p className="fm-modal-error"><AlertCircle size={13} />{modal.error}</p>}
                         </div>
@@ -311,6 +379,37 @@ const AdminView = () => {
                             <button className="fm-btn fm-btn-ghost" onClick={closeModals}>Cancel</button>
                             <button className="fm-btn fm-btn-danger" onClick={submitDeleteUser} disabled={modal.loading}>
                                 {modal.loading && <Loader2 size={13} className="spin" />} Delete Permanently
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* ===== Update Quota Modal ===== */}
+            {modal.updateQuota && (
+                <div className="fm-modal-overlay" onClick={closeModals}>
+                    <div className="fm-modal" onClick={(e) => e.stopPropagation()}>
+                        <div className="fm-modal-titlebar"><HardDrive size={16} /><h3>Set Storage Quota — {modal.targetUser?.username}</h3></div>
+                        <div className="fm-modal-body">
+                            <p className="fm-modal-sub" style={{ marginBottom: '15px' }}>
+                                Current usage: <strong>{formatBytes(modal.targetUser?.usedBytes || 0)}</strong>
+                            </p>
+                            <div className="form-group">
+                                <label>Quota (in MB)</label>
+                                <div className="input-wrap">
+                                    <span className="input-icon"><HardDrive size={13} /></span>
+                                    <input type="number" name="quotaMB" value={form.quotaMB} onChange={handleInputChange} className="fm-modal-input" style={{ paddingLeft: '32px' }} placeholder="e.g. 500" autoFocus onKeyDown={(e) => e.key === 'Enter' && submitUpdateQuota()} />
+                                </div>
+                                <p style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '6px' }}>
+                                    {form.quotaMB >= 1024 ? `Equivalent to ${(form.quotaMB / 1024).toFixed(2)} GB` : `${form.quotaMB} Megabytes`}
+                                </p>
+                            </div>
+                            {modal.error && <p className="fm-modal-error"><AlertCircle size={13} />{modal.error}</p>}
+                        </div>
+                        <div className="fm-modal-footer">
+                            <button className="fm-btn fm-btn-ghost" onClick={closeModals}>Cancel</button>
+                            <button className="fm-btn fm-btn-primary" onClick={submitUpdateQuota} disabled={modal.loading}>
+                                {modal.loading && <Loader2 size={13} className="spin" />} Save Quota
                             </button>
                         </div>
                     </div>

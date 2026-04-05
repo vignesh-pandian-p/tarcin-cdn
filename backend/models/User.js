@@ -29,6 +29,15 @@ const userSchema = new mongoose.Schema({
         enum: ['admin', 'user'],
         default: 'user',
     },
+    usedBytes: {
+        type: Number,
+        default: 0,
+        min: 0,
+    },
+    quotaBytes: {
+        type: Number,
+        default: 500 * 1024 * 1024, // 500MB
+    },
 }, { timestamps: true });
 
 module.exports = mongoose.model('User', userSchema);

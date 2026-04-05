@@ -1,12 +1,15 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { ProtectedRoute } from './components/ProtectedRoute.jsx'
+import { Toaster } from 'react-hot-toast'
 import LoginView from './views/LoginView.jsx'
 import DashboardView from './views/DashboardView.jsx'
 import AdminView from './views/AdminView.jsx'
+import TrashView from './views/TrashView.jsx'
 
 function App() {
     return (
         <BrowserRouter>
+            <Toaster position="top-right" reverseOrder={false} />
             <Routes>
                 {/* Redirect root to dashboard */}
                 <Route path="/" element={<Navigate to="/dashboard" replace />} />
@@ -19,6 +22,7 @@ function App() {
                 {/* Auth-required routes */}
                 <Route element={<ProtectedRoute requiresAuth />}>
                     <Route path="/dashboard" element={<DashboardView />} />
+                    <Route path="/trash" element={<TrashView />} />
                     
                     {/* Admin-only route */}
                     <Route element={<ProtectedRoute requiresAdmin />}>

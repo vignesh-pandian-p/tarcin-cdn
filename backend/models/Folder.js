@@ -16,6 +16,14 @@ const folderSchema = new mongoose.Schema({
         ref: 'Folder',
         default: null, // null = root level
     },
+    isTrashed: {
+        type: Boolean,
+        default: false,
+    },
+    trashedAt: {
+        type: Date,
+        default: null,
+    },
 }, { timestamps: true });
 
 // Compound index for fast folder listing per user in a given parent

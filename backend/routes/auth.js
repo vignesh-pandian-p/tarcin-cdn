@@ -5,6 +5,7 @@ const { v4: uuidv4 } = require('uuid');
 const fs = require('fs');
 const path = require('path');
 const User = require('../models/User');
+const authMiddleware = require('../middleware/auth');
 
 const router = express.Router();
 
@@ -13,6 +14,29 @@ router.post('/register', (req, res) => {
     return res.status(403).json({
         message: 'Public registration is disabled. Contact your administrator.',
     });
+});
+
+// GET /api/auth/me - Sync current user profile
+router.get('/me', authMiddleware, async (req, res) => {
+    try {
+        const user = await User.findOne({ userId: req.user.userId });
+        if (!user) {
+            return res.status(404).json({ message: 'User not found' });
+        }
+        res.json({
+            user: {
+                username: user.username,
+                email: user.email,
+                userId: user.userId,
+                role: user.role,
+                usedBytes: user.usedBytes || 0,
+                quotaBytes: user.quotaBytes || (500 * 1024 * 1024),
+            }
+        });
+    } catch (err) {
+        console.error('Fetch me error:', err);
+        res.status(500).json({ message: 'Server error' });
+    }
 });
 
 // POST /api/auth/login
@@ -53,6 +77,8 @@ router.post('/login', async (req, res) => {
                 email: user.email,
                 userId: user.userId,
                 role: user.role,
+                usedBytes: user.usedBytes || 0,
+                quotaBytes: user.quotaBytes || (500 * 1024 * 1024),
             },
         });
     } catch (err) {

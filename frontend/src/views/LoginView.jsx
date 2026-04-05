@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuthStore } from '../stores/useAuthStore'
+import toast from 'react-hot-toast'
 import api from '../api/axios'
 import {
   Mail, Lock, LogIn, AlertCircle, Eye, EyeOff,
@@ -29,9 +30,12 @@ const LoginView = () => {
     try {
       const { data } = await api.post('/auth/login', form)
       setAuth(data.token, data.user)
+      toast.success("Login successful")
       navigate('/dashboard')
     } catch (err) {
-      setError(err.response?.data?.message || 'Login failed. Please try again.')
+      const msg = err.response?.data?.message || 'Login failed. Please try again.'
+      setError(msg)
+      toast.error(msg)
     } finally {
       setLoading(false)
     }

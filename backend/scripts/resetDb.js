@@ -30,8 +30,8 @@ const ADMIN_PASSWORD = getArg('password') || process.env.ADMIN_PASSWORD || 'Admi
 
 // ── Models ────────────────────────────────────────────────────────────────────
 const User = require('../models/User')
-let Image, Folder
-try { Image = require('../models/Image') } catch (_) { }
+let Asset, Folder
+try { Asset = require('../models/Asset') } catch (_) { }
 try { Folder = require('../models/Folder') } catch (_) { }
 
 // ── Uploads directory  ────────────────────────────────────────────────────────
@@ -46,9 +46,9 @@ async function resetDb() {
     console.log('🗑️   Dropping Users collection...')
     await User.deleteMany({})
 
-    if (Image) {
-        console.log('🗑️   Dropping Images collection...')
-        await Image.deleteMany({})
+    if (Asset) {
+        console.log('🗑️   Dropping Assets collection...')
+        await Asset.deleteMany({})
     }
 
     if (Folder) {

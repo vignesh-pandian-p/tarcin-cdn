@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import api from '../api/axios'
+import { useAuthStore } from './useAuthStore'
 
 export const useExplorerStore = create((set, get) => ({
     // Current location
@@ -89,22 +90,30 @@ export const useExplorerStore = create((set, get) => ({
             folders: state.folders.filter(f => f._id !== folderId)
         }))
         await get().fetchAllFolders()
+        useAuthStore.getState().fetchMe()
     },
 
-    // Image actions
-    uploadImage: async (file) => {
+    // Asset actions
+    uploadImage: async (file, onProgress) => {
         const { currentFolderId } = get()
         const formData = new FormData()
-        formData.append('image', file)
+        formData.append('asset', file) 
         if (currentFolderId) {
             formData.append('folderId', currentFolderId)
         }
         const { data } = await api.post('/images/upload', formData, {
             headers: { 'Content-Type': 'multipart/form-data' },
+            onUploadProgress: (progressEvent) => {
+                if (onProgress) {
+                    const percentCompleted = Math.round((progressEvent.loaded * 100) / progressEvent.total)
+                    onProgress(percentCompleted)
+                }
+            }
         })
         set(state => ({
             images: [data.image, ...state.images]
         }))
+        useAuthStore.getState().fetchMe()
         return data.image
     },
 
@@ -127,5 +136,6 @@ export const useExplorerStore = create((set, get) => ({
         set(state => ({
             images: state.images.filter(i => i._id !== imageId)
         }))
+        useAuthStore.getState().fetchMe()
     }
 }))

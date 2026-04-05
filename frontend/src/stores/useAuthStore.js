@@ -18,6 +18,18 @@ export const useAuthStore = create((set, get) => ({
         })
     },
 
+    fetchMe: async () => {
+        const token = get().token
+        if (!token) return
+        try {
+            const { default: api } = await import('../api/axios')
+            const res = await api.get('/auth/me')
+            get().setAuth(token, res.data.user)
+        } catch (err) {
+            console.error('Failed to sync profile', err)
+        }
+    },
+
     logout: () => {
         localStorage.removeItem('cdn_token')
         localStorage.removeItem('cdn_user')

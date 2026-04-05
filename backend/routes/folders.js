@@ -1,30 +1,36 @@
 const express = require('express');
 const authMiddleware = require('../middleware/auth');
 const Folder = require('../models/Folder');
-const Image = require('../models/Image');
+const Asset = require('../models/Asset');
 const fs = require('fs');
 const path = require('path');
+const { updateUserUsage } = require('../utils/quotaHelper');
 
 const router = express.Router();
 
-// Helper: Recursively delete all subfolders and their images
-async function deleteFolderCascade(folderId, userId) {
+// Helper: Recursively soft delete all subfolders and their assets
+async function softDeleteFolderCascade(folderId, userId) {
     // Find all direct child folders
     const childFolders = await Folder.find({ parentId: folderId, userId });
     for (const child of childFolders) {
-        await deleteFolderCascade(child._id, userId);
+        await softDeleteFolderCascade(child._id, userId);
     }
 
-    // Delete all images inside this folder
-    const images = await Image.find({ folderId, userId });
-    for (const image of images) {
-        const filePath = path.join(__dirname, '..', 'uploads', image.userId, image.filename);
-        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    // Soft delete all assets inside this folder
+    const assets = await Asset.find({ folderId, userId });
+    for (const asset of assets) {
+        asset.isTrashed = true;
+        asset.trashedAt = new Date();
+        await asset.save();
     }
-    await Image.deleteMany({ folderId, userId });
 
-    // Delete this folder
-    await Folder.deleteOne({ _id: folderId });
+    // Soft delete this folder
+    const folder = await Folder.findById(folderId);
+    if (folder) {
+        folder.isTrashed = true;
+        folder.trashedAt = new Date();
+        await folder.save();
+    }
 }
 
 // POST /api/folders — Create folder
@@ -72,6 +78,7 @@ router.get('/', authMiddleware, async (req, res) => {
         const folders = await Folder.find({
             userId: req.user.userId,
             parentId: parentId === 'null' || !parentId ? null : parentId,
+            isTrashed: { $ne: true }
         }).sort({ name: 1 });
 
         res.json({ folders });
@@ -124,15 +131,17 @@ router.patch('/:id', authMiddleware, async (req, res) => {
     }
 });
 
-// DELETE /api/folders/:id — Delete folder (cascade)
+// DELETE /api/folders/:id — Soft delete folder (cascade)
 router.delete('/:id', authMiddleware, async (req, res) => {
     try {
         const folder = await Folder.findOne({ _id: req.params.id, userId: req.user.userId });
         if (!folder) return res.status(404).json({ message: 'Folder not found' });
 
-        await deleteFolderCascade(folder._id, req.user.userId);
+        await softDeleteFolderCascade(folder._id, req.user.userId);
+        
+        // No quota decrement for soft deletion
 
-        res.json({ message: 'Folder and all contents deleted' });
+        res.json({ message: 'Folder and all contents moved to trash' });
     } catch (err) {
         console.error('Delete folder error:', err);
         res.status(500).json({ message: 'Server error' });
