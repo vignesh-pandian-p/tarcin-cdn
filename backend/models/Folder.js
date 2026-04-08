@@ -16,6 +16,11 @@ const folderSchema = new mongoose.Schema({
         ref: 'Folder',
         default: null, // null = root level
     },
+    workspaceId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Workspace',
+        default: null,
+    },
     isTrashed: {
         type: Boolean,
         default: false,

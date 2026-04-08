@@ -5,11 +5,13 @@ import LoginView from './views/LoginView.jsx'
 import DashboardView from './views/DashboardView.jsx'
 import AdminView from './views/AdminView.jsx'
 import TrashView from './views/TrashView.jsx'
+import ConfirmModal from './components/ConfirmModal.jsx'
 
 function App() {
     return (
         <BrowserRouter>
             <Toaster position="top-right" reverseOrder={false} />
+            <ConfirmModal />
             <Routes>
                 {/* Redirect root to dashboard */}
                 <Route path="/" element={<Navigate to="/dashboard" replace />} />

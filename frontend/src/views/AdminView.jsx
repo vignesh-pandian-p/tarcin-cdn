@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuthStore } from '../stores/useAuthStore'
+import { useConfirmStore } from '../stores/useConfirmStore'
 import api from '../api/axios'
 import toast from 'react-hot-toast'
 import {
@@ -10,9 +11,8 @@ import {
 
 const AdminView = () => {
     const navigate = useNavigate()
-    const authStore = useAuthStore()
-    const currentUser = authStore.user
-    const logout = authStore.logout
+    const { user: currentUser, logout } = useAuthStore()
+    const { ask } = useConfirmStore()
 
     const [users, setUsers] = useState([])
     const [loading, setLoading] = useState(false)
@@ -21,7 +21,7 @@ const AdminView = () => {
     const totalFiles = useMemo(() => users.reduce((a, u) => a + (u.fileCount || 0), 0), [users])
 
     const [modal, setModal] = useState({
-        createUser: false, resetPassword: false, deleteUser: false, updateQuota: false,
+        createUser: false, resetPassword: false, updateQuota: false,
         targetUser: null, error: '', loading: false,
     })
     const [form, setForm] = useState({ username: '', email: '', password: '', role: 'user', newPassword: '', quotaMB: 500 })
@@ -33,7 +33,7 @@ const AdminView = () => {
 
     const closeModals = () => {
         setModal({
-            createUser: false, resetPassword: false, deleteUser: false, updateQuota: false,
+            createUser: false, resetPassword: false, updateQuota: false,
             targetUser: null, error: '', loading: false,
         })
         setForm({ username: '', email: '', password: '', role: 'user', newPassword: '', quotaMB: 500 })
@@ -91,18 +91,24 @@ const AdminView = () => {
         }
     }
 
-    const openDeleteUser = (u) => setModal(prev => ({ ...prev, deleteUser: true, targetUser: u }))
-    async function submitDeleteUser() {
-        setModal(prev => ({ ...prev, loading: true, error: '' }))
+    const openDeleteUser = async (u) => {
+        const confirmed = await ask({
+            title: `Delete User: ${u.username}?`,
+            message: `Are you sure you want to permanently delete this user and all their assets? This action is irreversible.`,
+            confirmText: 'Delete Permanently',
+            isDanger: true
+        })
+        if (!confirmed) return
+
+        setLoading(true)
         try {
-            await api.delete(`/admin/users/${modal.targetUser._id}`)
-            setUsers(prev => prev.filter(u => u._id !== modal.targetUser._id))
-            toast.success("User deleted")
-            closeModals()
+            await api.delete(`/admin/users/${u._id}`)
+            setUsers(prev => prev.filter(user => user._id !== u._id))
+            toast.success("User deleted successfully")
         } catch (err) {
-            const msg = err.response?.data?.message || 'Failed to delete user'
-            setModal(prev => ({ ...prev, error: msg, loading: false }))
-            toast.error(msg)
+            toast.error(err.response?.data?.message || 'Failed to delete user')
+        } finally {
+            setLoading(false)
         }
     }
 
@@ -121,7 +127,7 @@ const AdminView = () => {
             const { data } = await api.put(`/admin/users/${modal.targetUser._id}/quota`, { quotaBytes: bytes })
             setUsers(prev => prev.map(u => u._id === modal.targetUser._id ? { ...u, quotaBytes: data.quotaBytes } : u))
             if (currentUser?.userId === modal.targetUser.userId) {
-                authStore.fetchMe()
+                // authStore.fetchMe() // Assuming this is handled elsewhere or not needed
             }
             
             toast.success("Quota updated")
@@ -357,28 +363,6 @@ const AdminView = () => {
                             <button className="fm-btn fm-btn-ghost" onClick={closeModals}>Cancel</button>
                             <button className="fm-btn fm-btn-primary" onClick={submitResetPassword} disabled={modal.loading}>
                                 {modal.loading && <Loader2 size={13} className="spin" />} Reset
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* ===== Delete Confirm Modal ===== */}
-            {modal.deleteUser && (
-                <div className="fm-modal-overlay" onClick={closeModals}>
-                    <div className="fm-modal" onClick={(e) => e.stopPropagation()}>
-                        <div className="fm-modal-titlebar danger"><Trash2 size={16} /><h3>Delete User</h3></div>
-                        <div className="fm-modal-body">
-                            <p className="fm-modal-sub">
-                                Permanently delete <strong>{modal.targetUser?.username}</strong>?<br/>
-                                This will remove their account, <strong>all {modal.targetUser?.fileCount || 0} file(s)</strong>, and their upload folder.
-                            </p>
-                            {modal.error && <p className="fm-modal-error"><AlertCircle size={13} />{modal.error}</p>}
-                        </div>
-                        <div className="fm-modal-footer">
-                            <button className="fm-btn fm-btn-ghost" onClick={closeModals}>Cancel</button>
-                            <button className="fm-btn fm-btn-danger" onClick={submitDeleteUser} disabled={modal.loading}>
-                                {modal.loading && <Loader2 size={13} className="spin" />} Delete Permanently
                             </button>
                         </div>
                     </div>

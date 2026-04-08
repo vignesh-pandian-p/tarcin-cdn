@@ -8,11 +8,30 @@ const Asset = require('../models/Asset');
 const Folder = require('../models/Folder');
 const authMiddleware = require('../middleware/auth');
 const adminMiddleware = require('../middleware/admin');
+const Workspace = require('../models/Workspace');
 
 const router = express.Router();
 
 // All admin routes require auth + admin role
 router.use(authMiddleware, adminMiddleware);
+
+// ─── GET /api/admin/system-stats — aggregate system metrics ───────────────────
+router.get('/system-stats', async (req, res) => {
+    try {
+        const totalWorkspaces = await Workspace.countDocuments();
+        
+        // Count total shared files using aggregate or simple count
+        const totalSharedFiles = await Asset.countDocuments({ workspaceId: { $ne: null } });
+        
+        res.json({
+            totalWorkspaces,
+            totalSharedFiles,
+        });
+    } catch (err) {
+        console.error('Admin system stats error:', err);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
 
 // ─── GET /api/admin/users — list all users with asset count ───────────────────
 router.get('/users', async (req, res) => {

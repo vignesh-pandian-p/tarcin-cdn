@@ -36,6 +36,11 @@ const assetSchema = new mongoose.Schema({
         ref: 'Folder',
         default: null,
     },
+    workspaceId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Workspace',
+        default: null,
+    },
     isTrashed: {
         type: Boolean,
         default: false,

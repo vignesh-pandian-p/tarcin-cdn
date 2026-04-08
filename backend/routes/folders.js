@@ -5,19 +5,28 @@ const Asset = require('../models/Asset');
 const fs = require('fs');
 const path = require('path');
 const { updateUserUsage } = require('../utils/quotaHelper');
+const workspaceAuth = require('../middleware/workspaceAuth');
+const Workspace = require('../models/Workspace');
+
+const roleHierarchy = { 'Owner': 4, 'Admin': 3, 'Member': 2, 'Viewer': 1 };
 
 const router = express.Router();
 
 // Helper: Recursively soft delete all subfolders and their assets
-async function softDeleteFolderCascade(folderId, userId) {
+async function softDeleteFolderCascade(folderId, userFilterId) {
+    const childFilter = { parentId: folderId };
+    if (userFilterId) childFilter.userId = userFilterId;
+
     // Find all direct child folders
-    const childFolders = await Folder.find({ parentId: folderId, userId });
+    const childFolders = await Folder.find(childFilter);
     for (const child of childFolders) {
-        await softDeleteFolderCascade(child._id, userId);
+        await softDeleteFolderCascade(child._id, userFilterId);
     }
 
     // Soft delete all assets inside this folder
-    const assets = await Asset.find({ folderId, userId });
+    const assetFilter = { folderId };
+    if (userFilterId) assetFilter.userId = userFilterId;
+    const assets = await Asset.find(assetFilter);
     for (const asset of assets) {
         asset.isTrashed = true;
         asset.trashedAt = new Date();
@@ -34,9 +43,10 @@ async function softDeleteFolderCascade(folderId, userId) {
 }
 
 // POST /api/folders — Create folder
-router.post('/', authMiddleware, async (req, res) => {
+router.post('/', authMiddleware, workspaceAuth('Member'), async (req, res) => {
     try {
         const { name, parentId } = req.body;
+        const workspaceId = req.body.workspaceId || null;
         if (!name || !name.trim()) {
             return res.status(400).json({ message: 'Folder name is required' });
         }
@@ -61,6 +71,7 @@ router.post('/', authMiddleware, async (req, res) => {
             userId: req.user.userId,
             name: name.trim(),
             parentId: parentId || null,
+            workspaceId: workspaceId,
         });
         await folder.save();
 
@@ -72,19 +83,29 @@ router.post('/', authMiddleware, async (req, res) => {
 });
 
 // GET /api/folders?parentId= — List folders in a parent
-router.get('/', authMiddleware, async (req, res) => {
+router.get('/', authMiddleware, workspaceAuth('Viewer'), async (req, res) => {
     try {
         const parentId = req.query.parentId || null;
-        const folders = await Folder.find({
-            userId: req.user.userId,
+        const workspaceId = req.query.workspaceId;
+        
+        const filter = {
             parentId: parentId === 'null' || !parentId ? null : parentId,
             isTrashed: { $ne: true }
-        }).sort({ name: 1 });
+        };
+
+        if (workspaceId && workspaceId !== 'null' && workspaceId !== 'undefined') {
+            filter.workspaceId = workspaceId;
+        } else {
+            filter.userId = req.user.userId;
+            filter.workspaceId = null;
+        }
+
+        const folders = await Folder.find(filter).sort({ name: 1 });
 
         res.json({ folders });
     } catch (err) {
         console.error('List folders error:', err);
-        res.status(500).json({ message: 'Server error' });
+        res.status(500).json({ message: err.message || 'Server error' });
     }
 });
 
@@ -107,8 +128,18 @@ router.patch('/:id', authMiddleware, async (req, res) => {
             return res.status(400).json({ message: 'Folder name is required' });
         }
 
-        const folder = await Folder.findOne({ _id: req.params.id, userId: req.user.userId });
+        const folder = await Folder.findOne({ _id: req.params.id });
         if (!folder) return res.status(404).json({ message: 'Folder not found' });
+        
+        if (folder.workspaceId) {
+            const workspace = await Workspace.findById(folder.workspaceId);
+            const member = workspace?.members.find(m => m.userId === req.user.userId);
+            if (!member || roleHierarchy[member.role] < roleHierarchy['Member']) {
+                return res.status(403).json({ message: 'Insufficient workspace permissions' });
+            }
+        } else if (folder.userId !== req.user.userId) {
+            return res.status(403).json({ message: 'Forbidden' });
+        }
 
         // Check no duplicate name in same parent
         const existing = await Folder.findOne({
@@ -134,10 +165,20 @@ router.patch('/:id', authMiddleware, async (req, res) => {
 // DELETE /api/folders/:id — Soft delete folder (cascade)
 router.delete('/:id', authMiddleware, async (req, res) => {
     try {
-        const folder = await Folder.findOne({ _id: req.params.id, userId: req.user.userId });
+        const folder = await Folder.findOne({ _id: req.params.id });
         if (!folder) return res.status(404).json({ message: 'Folder not found' });
+        
+        if (folder.workspaceId) {
+            const workspace = await Workspace.findById(folder.workspaceId);
+            const member = workspace?.members.find(m => m.userId === req.user.userId);
+            if (!member || roleHierarchy[member.role] < roleHierarchy['Admin']) {
+                return res.status(403).json({ message: 'Insufficient workspace permissions to delete' });
+            }
+        } else if (folder.userId !== req.user.userId) {
+            return res.status(403).json({ message: 'Forbidden' });
+        }
 
-        await softDeleteFolderCascade(folder._id, req.user.userId);
+        await softDeleteFolderCascade(folder._id, folder.workspaceId ? null : req.user.userId);
         
         // No quota decrement for soft deletion
 

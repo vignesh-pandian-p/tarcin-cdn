@@ -7,6 +7,10 @@ const authMiddleware = require('../middleware/auth');
 const Asset = require('../models/Asset');
 const User = require('../models/User');
 const { updateUserUsage } = require('../utils/quotaHelper');
+const workspaceAuth = require('../middleware/workspaceAuth');
+const Workspace = require('../models/Workspace');
+
+const roleHierarchy = { 'Owner': 4, 'Admin': 3, 'Member': 2, 'Viewer': 1 };
 
 const router = express.Router();
 
@@ -59,13 +63,21 @@ const fileFilter = (req, file, cb) => {
         'text/csv',
         'text/html',
         'application/json',
-        'application/xml'
+        'application/xml',
+        'application/zip',
+        'application/x-zip-compressed',
+        'application/vnd.rar',
+        'application/x-rar-compressed',
+        'application/x-7z-compressed',
+        'application/x-tar',
+        'application/gzip',
+        'application/x-gzip'
     ];
     
     if (allowedImages.includes(file.mimetype) || allowedVideos.includes(file.mimetype) || allowedDocs.includes(file.mimetype)) {
         cb(null, true);
     } else {
-        cb(new Error('Only image, video and document files (PDF/DOC/DOCX/TXT) are allowed'), false);
+        cb(new Error('Only image, video and document files (PDF/DOC/DOCX/TXT/ZIP/RAR/7Z/TAR) are allowed'), false);
     }
 };
 
@@ -89,12 +101,12 @@ const uploadMiddleware = (req, res, next) => {
     });
 };
 
-// POST /api/images/upload (Keeping path for compatibility, but handling all assets)
-router.post('/upload', authMiddleware, uploadMiddleware, async (req, res) => {
+router.post('/upload', authMiddleware, uploadMiddleware, workspaceAuth('Member'), async (req, res) => {
     try {
         if (!req.file) return res.status(400).json({ message: 'No file provided' });
 
         const folderId = req.body.folderId || null;
+        const workspaceId = req.body.workspaceId || null;
         const cdnUrl = `${process.env.CDN_BASE_URL}/${req.user.userId}/${req.file.filename}`;
         
         let type = 'image';
@@ -112,16 +124,24 @@ router.post('/upload', authMiddleware, uploadMiddleware, async (req, res) => {
             req.file.mimetype === 'text/csv' ||
             req.file.mimetype === 'text/html' ||
             req.file.mimetype === 'application/json' ||
-            req.file.mimetype === 'application/xml'
+            req.file.mimetype === 'application/xml' ||
+            req.file.mimetype === 'application/zip' ||
+            req.file.mimetype === 'application/x-zip-compressed' ||
+            req.file.mimetype === 'application/vnd.rar' ||
+            req.file.mimetype === 'application/x-rar-compressed' ||
+            req.file.mimetype === 'application/x-7z-compressed' ||
+            req.file.mimetype === 'application/x-tar' ||
+            req.file.mimetype === 'application/gzip' ||
+            req.file.mimetype === 'application/x-gzip'
         ) {
             type = 'document';
         }
 
-        // Specific size limit for documents (20MB)
-        if (type === 'document' && req.file.size > 20 * 1024 * 1024) {
+        // Specific size limit for documents (100MB)
+        if (type === 'document' && req.file.size > 100 * 1024 * 1024) {
             const filePath = path.join(__dirname, '..', 'uploads', req.user.userId, req.file.filename);
             if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-            return res.status(400).json({ message: 'Document size exceeds 20MB limit' });
+            return res.status(400).json({ message: 'Document size exceeds 100MB limit' });
         }
 
         // STORAGE QUOTA CHECK
@@ -142,6 +162,7 @@ router.post('/upload', authMiddleware, uploadMiddleware, async (req, res) => {
             type,
             cdnUrl,
             folderId: folderId || null,
+            workspaceId: workspaceId || null,
         });
         await asset.save();
 
@@ -159,14 +180,22 @@ router.post('/upload', authMiddleware, uploadMiddleware, async (req, res) => {
 });
 
 // GET /api/images?folderId=  (null/missing = root)
-router.get('/', authMiddleware, async (req, res) => {
+router.get('/', authMiddleware, workspaceAuth('Viewer'), async (req, res) => {
     try {
         const folderId = req.query.folderId;
+        const workspaceId = req.query.workspaceId;
+        
         const filter = {
-            userId: req.user.userId,
             folderId: folderId === undefined || folderId === 'null' || folderId === '' ? null : folderId,
             isTrashed: { $ne: true }
         };
+        
+        if (workspaceId && workspaceId !== 'null' && workspaceId !== 'undefined') {
+            filter.workspaceId = workspaceId;
+        } else {
+            filter.userId = req.user.userId;
+            filter.workspaceId = null;
+        }
         const assets = await Asset.find(filter).sort({ createdAt: -1 });
         res.json({ images: assets }); // Keeping 'images' key for frontend compatibility
     } catch (err) {
@@ -183,8 +212,18 @@ router.patch('/:id', authMiddleware, async (req, res) => {
             return res.status(400).json({ message: 'Asset name is required' });
         }
 
-        const asset = await Asset.findOne({ _id: req.params.id, userId: req.user.userId });
+        const asset = await Asset.findOne({ _id: req.params.id });
         if (!asset) return res.status(404).json({ message: 'Asset not found' });
+        
+        if (asset.workspaceId) {
+            const workspace = await Workspace.findById(asset.workspaceId);
+            const member = workspace?.members.find(m => m.userId === req.user.userId);
+            if (!member || roleHierarchy[member.role] < roleHierarchy['Member']) {
+                return res.status(403).json({ message: 'Insufficient workspace permissions' });
+            }
+        } else if (asset.userId !== req.user.userId) {
+            return res.status(403).json({ message: 'Forbidden' });
+        }
 
         asset.originalName = originalName.trim();
         await asset.save();
@@ -201,8 +240,18 @@ router.patch('/:id/move', authMiddleware, async (req, res) => {
     try {
         const { folderId } = req.body;
 
-        const asset = await Asset.findOne({ _id: req.params.id, userId: req.user.userId });
+        const asset = await Asset.findOne({ _id: req.params.id });
         if (!asset) return res.status(404).json({ message: 'Asset not found' });
+        
+        if (asset.workspaceId) {
+            const workspace = await Workspace.findById(asset.workspaceId);
+            const member = workspace?.members.find(m => m.userId === req.user.userId);
+            if (!member || roleHierarchy[member.role] < roleHierarchy['Member']) {
+                return res.status(403).json({ message: 'Insufficient workspace permissions' });
+            }
+        } else if (asset.userId !== req.user.userId) {
+            return res.status(403).json({ message: 'Forbidden' });
+        }
 
         asset.folderId = folderId || null;
         await asset.save();
@@ -217,8 +266,18 @@ router.patch('/:id/move', authMiddleware, async (req, res) => {
 // DELETE /api/images/:id
 router.delete('/:id', authMiddleware, async (req, res) => {
     try {
-        const asset = await Asset.findOne({ _id: req.params.id, userId: req.user.userId });
+        const asset = await Asset.findOne({ _id: req.params.id });
         if (!asset) return res.status(404).json({ message: 'Asset not found' });
+        
+        if (asset.workspaceId) {
+            const workspace = await Workspace.findById(asset.workspaceId);
+            const member = workspace?.members.find(m => m.userId === req.user.userId);
+            if (!member || roleHierarchy[member.role] < roleHierarchy['Admin']) {
+                return res.status(403).json({ message: 'Insufficient workspace permissions to delete' });
+            }
+        } else if (asset.userId !== req.user.userId) {
+            return res.status(403).json({ message: 'Forbidden' });
+        }
 
         // Soft delete item
         asset.isTrashed = true;

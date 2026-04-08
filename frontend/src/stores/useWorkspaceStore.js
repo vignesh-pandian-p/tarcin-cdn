@@ -1,0 +1,97 @@
+import { create } from 'zustand'
+import api from '../api/axios'
+
+export const useWorkspaceStore = create((set, get) => ({
+    workspaces: [],
+    currentWorkspace: null,
+    loading: false,
+
+    fetchWorkspaces: async () => {
+        set({ loading: true })
+        try {
+            const { data } = await api.get('/workspaces')
+            set({ workspaces: data.workspaces })
+        } catch (err) {
+            console.error('Failed to fetch workspaces', err)
+        } finally {
+            set({ loading: false })
+        }
+    },
+
+    setCurrentWorkspace: (workspace) => {
+        set({ currentWorkspace: workspace })
+        if (workspace) {
+            localStorage.setItem('tarcin_current_workspace', JSON.stringify(workspace))
+        } else {
+            localStorage.removeItem('tarcin_current_workspace')
+        }
+    },
+
+    createWorkspace: async (name) => {
+        const { data } = await api.post('/workspaces', { name })
+        set(state => ({
+            workspaces: [...state.workspaces, data.workspace]
+        }))
+        return data.workspace
+    },
+
+    inviteUser: async (workspaceId, email, role) => {
+        const { data } = await api.post(`/workspaces/${workspaceId}/invite`, { email, role })
+        // Update local workspace if it is the current one
+        if (get().currentWorkspace?._id === workspaceId) {
+            set({ currentWorkspace: data.workspace })
+        }
+        return data.workspace
+    },
+
+    removeUser: async (workspaceId, userId) => {
+        await api.delete(`/workspaces/${workspaceId}/member/${userId}`)
+        // Fetch fresh workspace to sync members
+        const { data } = await api.get(`/workspaces/${workspaceId}`)
+        if (get().currentWorkspace?._id === workspaceId) {
+            set({ currentWorkspace: data.workspace })
+        }
+    },
+    
+    updateUserRole: async (workspaceId, userId, role) => {
+        const { data } = await api.patch(`/workspaces/${workspaceId}/member/${userId}`, { role })
+        if (get().currentWorkspace?._id === workspaceId) {
+            set({ currentWorkspace: data.workspace })
+        }
+    },
+
+    fetchWorkspaceDetails: async (workspaceId) => {
+        const { data } = await api.get(`/workspaces/${workspaceId}`)
+        set({ currentWorkspace: data.workspace })
+        return data.workspace
+    },
+
+    renameWorkspace: async (id, name) => {
+        const { data } = await api.patch(`/workspaces/${id}`, { name })
+        set(state => ({
+            workspaces: state.workspaces.map(ws => ws._id === id ? data.workspace : ws),
+            currentWorkspace: state.currentWorkspace?._id === id ? data.workspace : state.currentWorkspace,
+        }))
+        return data.workspace
+    },
+
+    leaveWorkspace: async (id) => {
+        await api.post(`/workspaces/${id}/leave`)
+        if (get().currentWorkspace?._id === id) {
+            get().setCurrentWorkspace(null)
+        }
+        set(state => ({
+            workspaces: state.workspaces.filter(ws => ws._id !== id),
+        }))
+    },
+
+    deleteWorkspace: async (id) => {
+        await api.delete(`/workspaces/${id}`)
+        if (get().currentWorkspace?._id === id) {
+            get().setCurrentWorkspace(null)
+        }
+        set(state => ({
+            workspaces: state.workspaces.filter(ws => ws._id !== id),
+        }))
+    },
+}))

@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import api from '../api/axios'
 import { useAuthStore } from './useAuthStore'
+import { useWorkspaceStore } from './useWorkspaceStore'
 
 export const useExplorerStore = create((set, get) => ({
     // Current location
@@ -23,19 +24,22 @@ export const useExplorerStore = create((set, get) => ({
         const { breadcrumb } = get()
         if (!folderId) {
             set({ currentFolderId: null, breadcrumb: [] })
+            localStorage.removeItem('tarcin_current_folder')
+            localStorage.removeItem('tarcin_breadcrumb')
         } else {
+            let newBreadcrumb = []
             const idx = breadcrumb.findIndex(b => b._id === folderId)
             if (idx !== -1) {
-                set({ 
-                    breadcrumb: breadcrumb.slice(0, idx + 1),
-                    currentFolderId: folderId
-                })
+                newBreadcrumb = breadcrumb.slice(0, idx + 1)
             } else {
-                set({ 
-                    breadcrumb: [...breadcrumb, { _id: folderId, name: folderName }],
-                    currentFolderId: folderId
-                })
+                newBreadcrumb = [...breadcrumb, { _id: folderId, name: folderName }]
             }
+            set({ 
+                breadcrumb: newBreadcrumb,
+                currentFolderId: folderId
+            })
+            localStorage.setItem('tarcin_current_folder', folderId)
+            localStorage.setItem('tarcin_breadcrumb', JSON.stringify(newBreadcrumb))
         }
         await get().fetchContents()
     },
@@ -44,9 +48,10 @@ export const useExplorerStore = create((set, get) => ({
         set({ loading: true, error: '' })
         try {
             const fid = get().currentFolderId
+            const wId = useWorkspaceStore.getState().currentWorkspace?._id || 'null'
             const [fRes, iRes] = await Promise.all([
-                api.get('/folders', { params: { parentId: fid || 'null' } }),
-                api.get('/images', { params: { folderId: fid || 'null' } }),
+                api.get('/folders', { params: { parentId: fid || 'null', workspaceId: wId } }),
+                api.get('/images', { params: { folderId: fid || 'null', workspaceId: wId } }),
             ])
             set({ folders: fRes.data.folders, images: iRes.data.images })
         } catch (err) {
@@ -59,7 +64,8 @@ export const useExplorerStore = create((set, get) => ({
 
     fetchAllFolders: async () => {
         try {
-            const res = await api.get('/folders', { params: { parentId: 'null' } })
+            const wId = useWorkspaceStore.getState().currentWorkspace?._id || 'null'
+            const res = await api.get('/folders', { params: { parentId: 'null', workspaceId: wId } })
             set({ allFolders: res.data.folders })
         } catch (err) {
             console.error('Failed to fetch folder tree', err)
@@ -68,7 +74,8 @@ export const useExplorerStore = create((set, get) => ({
 
     // Folder actions
     createFolder: async (name, parentId) => {
-        const { data } = await api.post('/folders', { name, parentId: parentId || null })
+        const wId = useWorkspaceStore.getState().currentWorkspace?._id || null
+        const { data } = await api.post('/folders', { name, parentId: parentId || null, workspaceId: wId })
         set(state => ({ 
             folders: [data.folder, ...state.folders]
         }))
@@ -101,6 +108,12 @@ export const useExplorerStore = create((set, get) => ({
         if (currentFolderId) {
             formData.append('folderId', currentFolderId)
         }
+        
+        const wId = useWorkspaceStore.getState().currentWorkspace?._id || null
+        if (wId) {
+            formData.append('workspaceId', wId)
+        }
+
         const { data } = await api.post('/images/upload', formData, {
             headers: { 'Content-Type': 'multipart/form-data' },
             onUploadProgress: (progressEvent) => {
