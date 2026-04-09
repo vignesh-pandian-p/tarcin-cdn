@@ -48,11 +48,11 @@ export default function WorkspaceSwitcher({ onOpenSettings }) {
                     <div className="ws-empty text-muted">No workspaces joined</div>
                 ) : (
                     workspaceStore.workspaces.map(ws => (
-                        <button 
+                        <div 
                             key={ws._id} 
                             className={`fm-tree-item ${currentWorkspace?._id === ws._id ? 'active' : ''}`} 
                             onClick={() => handleSelect(ws)}
-                            style={{ justifyContent: 'space-between' }}
+                            style={{ justifyContent: 'space-between', cursor: 'pointer' }}
                         >
                             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', overflow: 'hidden' }}>
                                 <Briefcase size={16} />
@@ -64,14 +64,14 @@ export default function WorkspaceSwitcher({ onOpenSettings }) {
                                         className="fm-icon-btn" 
                                         onClick={(e) => { e.stopPropagation(); onOpenSettings(); }}
                                         title="Workspace Settings"
-                                        style={{ width: '22px', height: '22px', color: 'var(--primary)' }}
+                                        style={{ width: '22px', height: '22px', color: 'var(--primary)', border: 'none', background: 'transparent' }}
                                     >
                                         <Settings size={12} />
                                     </button>
                                 )}
                                 {currentWorkspace?._id === ws._id && <Check size={12} className="ws-active-check" />}
                             </div>
-                        </button>
+                        </div>
                     ))
                 )}
             </div>
@@ -93,7 +93,7 @@ export default function WorkspaceSwitcher({ onOpenSettings }) {
                 </div>
             ) : (
                 <button className="join-ws-btn" onClick={() => setShowCreate(true)}>
-                    <Plus size={14} /> Join Workspace
+                    <Plus size={14} /> Create Workspace
                 </button>
             )}
         </div>

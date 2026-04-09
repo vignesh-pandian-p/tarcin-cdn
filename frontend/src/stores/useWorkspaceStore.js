@@ -94,4 +94,41 @@ export const useWorkspaceStore = create((set, get) => ({
             workspaces: state.workspaces.filter(ws => ws._id !== id),
         }))
     },
+
+    handleSocketEvent: (event, payload) => {
+        const { workspaces, currentWorkspace } = get()
+        
+        switch (event) {
+            case 'WORKSPACE_ADDED':
+                // Check if already in list
+                if (!workspaces.find(ws => ws._id === payload._id)) {
+                    set({ workspaces: [...workspaces, payload] })
+                }
+                break
+            
+            case 'WORKSPACE_UPDATED':
+                set({
+                    workspaces: workspaces.map(ws => ws._id === payload._id ? payload : ws),
+                    currentWorkspace: currentWorkspace?._id === payload._id ? payload : currentWorkspace
+                })
+                break
+            
+            case 'WORKSPACE_DELETED':
+                set({
+                    workspaces: workspaces.filter(ws => ws._id !== payload),
+                    currentWorkspace: currentWorkspace?._id === payload ? null : currentWorkspace
+                })
+                break
+            
+            case 'WORKSPACE_REMOVED':
+                set({
+                    workspaces: workspaces.filter(ws => ws._id !== payload),
+                    currentWorkspace: currentWorkspace?._id === payload ? null : currentWorkspace
+                })
+                break
+            
+            default:
+                break
+        }
+    }
 }))

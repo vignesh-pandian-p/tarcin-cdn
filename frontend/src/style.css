@@ -917,7 +917,8 @@ a:hover {
 .fm-icon-item:hover {
   background: var(--primary-light);
   border-color: rgba(0, 103, 184, 0.25);
-  box-shadow: var(--shadow-xs);
+  box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+  transform: translateY(-2px);
 }
 
 .fm-icon-item:active {
@@ -929,9 +930,12 @@ a:hover {
   position: relative;
   overflow: hidden;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: #eef2f7;
-  box-shadow: var(--shadow-xs);
+  border: 1px solid #e5e7eb;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.08); /* Unified win11-like shadow */
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .fm-icons-grid--very-big .fm-icon-thumb {
@@ -1975,30 +1979,17 @@ a:hover {
 
 /* ===== Document Support Styles ===== */
 .fm-document-preview {
-  width: 100%;
-  height: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  background: #fdfdfd;
+  background: transparent;
   color: var(--text-muted);
   position: relative;
+  width: 100%;
+  height: 100%;
 }
 
-.fm-ext-badge {
-  position: absolute;
-  bottom: 4px;
-  right: 4px;
-  font-size: 9px;
-  font-weight: 800;
-  background: var(--text-muted);
-  color: #fff;
-  padding: 1px 4px;
-  border-radius: 3px;
-  text-transform: uppercase;
-  opacity: 0.8;
-}
 
 .fm-document-list-icon, .fm-document-table-icon {
   width: 100%;

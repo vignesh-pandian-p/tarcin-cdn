@@ -5,7 +5,7 @@ import { useAuthStore } from '../stores/useAuthStore'
 import { useConfirmStore } from '../stores/useConfirmStore'
 import { 
   Trash2, RefreshCw, Undo2, Folder, ImageIcon, 
-  ChevronLeft, Loader2, AlertCircle, Inbox 
+  ChevronLeft, Loader2, AlertCircle, Inbox, Shield, User, Eye
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 
@@ -17,6 +17,19 @@ const TrashView = () => {
     } = useTrashStore()
     const { ask } = useConfirmStore()
     const { user } = useAuthStore()
+    const trashedSize = React.useMemo(() => {
+        return trashedImages.reduce((sum, img) => sum + (img.size || 0), 0)
+    }, [trashedImages])
+
+    const roleDisplay = React.useMemo(() => {
+        const isAdmin = user?.role === 'admin'
+        return {
+            label: isAdmin ? 'Admin Mode' : 'Owner Mode',
+            icon: isAdmin ? Shield : User,
+            color: '#fff',
+            bg: '#3b82f6'
+        }
+    }, [user])
 
     useEffect(() => {
         fetchTrash()
@@ -78,7 +91,7 @@ const TrashView = () => {
     return (
         <div className="admin-app">
             {/* Top Bar (Consistent with Admin/Dashboard) */}
-            <header className="fm-topbar">
+            <header className="fm-topbar" style={{ position: 'relative' }}>
                 <div className="fm-topbar-left">
                     <div className="fm-logo" onClick={() => navigate('/dashboard')} style={{ cursor: 'pointer' }}>
                         <ImageIcon size={18} /> TarcinCDN
@@ -87,6 +100,26 @@ const TrashView = () => {
                         <Trash2 size={12} /> Trash Bin
                     </span>
                 </div>
+
+                {/* Center Mode Indicator */}
+                <div style={{ position: 'absolute', left: '50%', transform: 'translateX(-50%)', zIndex: 70 }}>
+                    <div style={{ 
+                        display: 'flex', 
+                        alignItems: 'center', 
+                        gap: '6px', 
+                        color: roleDisplay.color, 
+                        background: roleDisplay.bg,
+                        padding: '3px 14px',
+                        borderRadius: '20px',
+                        fontSize: '12px', 
+                        fontWeight: 700,
+                        boxShadow: '0 2px 8px rgba(0,0,0,0.2)',
+                        whiteSpace: 'nowrap'
+                    }}>
+                        <roleDisplay.icon size={14} /> {roleDisplay.label}
+                    </div>
+                </div>
+
                 <div className="fm-topbar-right">
                     <button className="admin-back-btn" onClick={() => navigate('/dashboard')}>
                         <ChevronLeft size={14} /> Back to Dashboard
@@ -104,6 +137,7 @@ const TrashView = () => {
                         <h2 className="admin-title"><Trash2 size={18} /> Recover Deleted Items</h2>
                         <p style={{ fontSize: '13px', color: '#6b7280', marginTop: '4px' }}>
                             Items here will be permanently deleted after 30 days.
+                            {trashedSize > 0 && <span style={{ marginLeft: '10px', fontWeight: 600, color: '#dc2626' }}>Trash size: {formatBytes(trashedSize)}</span>}
                         </p>
                     </div>
                     {!isEmpty && !loading && (

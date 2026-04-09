@@ -6,7 +6,8 @@ import api from '../api/axios'
 import toast from 'react-hot-toast'
 import {
   ImageIcon, LogOut, Shield, Users, User, UserCheck, UserPlus, LayoutGrid,
-  Loader2, AlertCircle, Trash2, KeyRound, Mail, Lock, HardDrive, File, RefreshCw
+  Loader2, AlertCircle, Trash2, KeyRound, Mail, Lock, HardDrive, File, RefreshCw, Eye,
+  Database
 } from 'lucide-react'
 
 const AdminView = () => {
@@ -14,15 +15,25 @@ const AdminView = () => {
     const { user: currentUser, logout } = useAuthStore()
     const { ask } = useConfirmStore()
 
+    const roleDisplay = useMemo(() => ({
+        label: 'Admin Mode',
+        icon: Shield,
+        color: '#fff',
+        bg: '#3b82f6'
+    }), [])
+
     const [users, setUsers] = useState([])
+    const [workspaces, setWorkspaces] = useState([])
+    const [view, setView] = useState('users') // 'users' | 'workspaces'
     const [loading, setLoading] = useState(false)
     const [error, setError] = useState('')
 
     const totalFiles = useMemo(() => users.reduce((a, u) => a + (u.fileCount || 0), 0), [users])
+    const totalWorkspaceStorage = useMemo(() => workspaces.reduce((a, w) => a + (w.totalSize || 0), 0), [workspaces])
 
     const [modal, setModal] = useState({
         createUser: false, resetPassword: false, updateQuota: false,
-        targetUser: null, error: '', loading: false,
+        targetUser: null, targetWorkspace: null, error: '', loading: false,
     })
     const [form, setForm] = useState({ username: '', email: '', password: '', role: 'user', newPassword: '', quotaMB: 500 })
 
@@ -34,7 +45,7 @@ const AdminView = () => {
     const closeModals = () => {
         setModal({
             createUser: false, resetPassword: false, updateQuota: false,
-            targetUser: null, error: '', loading: false,
+            targetUser: null, targetWorkspace: null, error: '', loading: false,
         })
         setForm({ username: '', email: '', password: '', role: 'user', newPassword: '', quotaMB: 500 })
     }
@@ -46,6 +57,20 @@ const AdminView = () => {
             setUsers(data)
         } catch (err) {
             const msg = err.response?.data?.message || 'Failed to load users'
+            setError(msg)
+            toast.error(msg)
+        } finally {
+            setLoading(false)
+        }
+    }
+
+    async function fetchWorkspaces() {
+        setLoading(true); setError('')
+        try {
+            const { data } = await api.get('/admin/workspaces')
+            setWorkspaces(data)
+        } catch (err) {
+            const msg = err.response?.data?.message || 'Failed to load workspaces'
             setError(msg)
             toast.error(msg)
         } finally {
@@ -112,6 +137,27 @@ const AdminView = () => {
         }
     }
 
+    const openDeleteWorkspace = async (ws) => {
+        const confirmed = await ask({
+            title: `Delete Workspace: ${ws.name}?`,
+            message: `This will permanently delete the workspace and ALL folders and assets inside it. This action cannot be undone.`,
+            confirmText: 'Delete Workspace',
+            isDanger: true
+        })
+        if (!confirmed) return
+
+        setLoading(true)
+        try {
+            await api.delete(`/admin/workspaces/${ws._id}`)
+            setWorkspaces(prev => prev.filter(w => w._id !== ws._id))
+            toast.success("Workspace deleted")
+        } catch (err) {
+            toast.error(err.response?.data?.message || 'Failed to delete workspace')
+        } finally {
+            setLoading(false)
+        }
+    }
+
     const openUpdateQuota = (u) => {
         const mb = Math.round((u.quotaBytes || 524288000) / (1024 * 1024))
         setForm(prev => ({ ...prev, quotaMB: mb }))
@@ -126,10 +172,6 @@ const AdminView = () => {
         try {
             const { data } = await api.put(`/admin/users/${modal.targetUser._id}/quota`, { quotaBytes: bytes })
             setUsers(prev => prev.map(u => u._id === modal.targetUser._id ? { ...u, quotaBytes: data.quotaBytes } : u))
-            if (currentUser?.userId === modal.targetUser.userId) {
-                // authStore.fetchMe() // Assuming this is handled elsewhere or not needed
-            }
-            
             toast.success("Quota updated")
             closeModals()
         } catch (err) {
@@ -158,19 +200,40 @@ const AdminView = () => {
     }
 
     useEffect(() => {
-        fetchUsers()
-    }, [])
+        if (view === 'users') fetchUsers()
+        else fetchWorkspaces()
+    }, [view])
 
     return (
         <div className="admin-app">
             {/* Top Bar */}
-            <header className="fm-topbar">
+            <header className="fm-topbar" style={{ position: 'relative' }}>
                 <div className="fm-topbar-left">
                     <div className="fm-logo">
                         <ImageIcon size={18} /> TarcinCDN
                     </div>
                     <span className="admin-badge"><Shield size={12} /> Admin Panel</span>
                 </div>
+
+                {/* Center Mode Indicator */}
+                <div style={{ position: 'absolute', left: '50%', transform: 'translateX(-50%)', zIndex: 70 }}>
+                    <div style={{ 
+                        display: 'flex', 
+                        alignItems: 'center', 
+                        gap: '6px', 
+                        color: roleDisplay.color, 
+                        background: roleDisplay.bg,
+                        padding: '3px 14px',
+                        borderRadius: '20px',
+                        fontSize: '12px', 
+                        fontWeight: 700,
+                        boxShadow: '0 2px 8px rgba(0,0,0,0.2)',
+                        whiteSpace: 'nowrap'
+                    }}>
+                        <roleDisplay.icon size={14} /> {roleDisplay.label}
+                    </div>
+                </div>
+
                 <div className="fm-topbar-right">
                     <button className="admin-back-btn" onClick={() => navigate('/dashboard')}>
                         <LayoutGrid size={13} /> Dashboard
@@ -195,17 +258,17 @@ const AdminView = () => {
                         </div>
                     </div>
                     <div className="admin-stat-card">
-                        <UserCheck size={18} className="admin-stat-icon admin-stat-icon--green" />
+                        <HardDrive size={18} className="admin-stat-icon admin-stat-icon--blue" />
                         <div>
-                            <div className="admin-stat-value">{users.filter(u => u.role === 'admin').length}</div>
-                            <div className="admin-stat-label">Admins</div>
+                            <div className="admin-stat-value">{workspaces.length}</div>
+                            <div className="admin-stat-label">Workspaces</div>
                         </div>
                     </div>
-                    <div className="admin-stat-card">
-                        <User size={18} className="admin-stat-icon admin-stat-icon--blue" />
+                    <div className="admin-stat-card" title="Total content stored in workspaces">
+                        <Database size={18} className="admin-stat-icon admin-stat-icon--green" />
                         <div>
-                            <div className="admin-stat-value">{users.filter(u => u.role === 'user').length}</div>
-                            <div className="admin-stat-label">Regular Users</div>
+                            <div className="admin-stat-value">{formatBytes(totalWorkspaceStorage)}</div>
+                            <div className="admin-stat-label">WS Storage</div>
                         </div>
                     </div>
                     <div className="admin-stat-card">
@@ -217,23 +280,45 @@ const AdminView = () => {
                     </div>
                 </div>
 
-                {/* Toolbar */}
-                <div className="admin-toolbar">
-                    <h2 className="admin-title"><Users size={16} /> User Management</h2>
-                    <button className="fm-btn fm-btn-primary" onClick={openCreateUser}>
-                        <UserPlus size={14} /> New User
+                {/* View Switcher Tabs */}
+                <div className="admin-tabs" style={{ display: 'flex', gap: '5px', marginBottom: '20px', borderBottom: '1px solid #eee', paddingBottom: '10px' }}>
+                    <button 
+                        className={`fm-btn ${view === 'users' ? 'fm-btn-primary' : 'fm-btn-ghost'}`}
+                        onClick={() => setView('users')}
+                        style={{ height: '36px', borderRadius: '8px' }}
+                    >
+                        <Users size={14} /> User Management
+                    </button>
+                    <button 
+                        className={`fm-btn ${view === 'workspaces' ? 'fm-btn-primary' : 'fm-btn-ghost'}`}
+                        onClick={() => setView('workspaces')}
+                        style={{ height: '36px', borderRadius: '8px' }}
+                    >
+                        <HardDrive size={14} /> Workspace Management
                     </button>
                 </div>
 
-                {/* User Table */}
+                {/* Toolbar */}
+                <div className="admin-toolbar">
+                    <h2 className="admin-title">
+                        {view === 'users' ? <><Users size={16} /> User Management</> : <><HardDrive size={16} /> Workspace Management</>}
+                    </h2>
+                    {view === 'users' && (
+                        <button className="fm-btn fm-btn-primary" onClick={openCreateUser}>
+                            <UserPlus size={14} /> New User
+                        </button>
+                    )}
+                </div>
+
+                {/* Content Area */}
                 <div className="admin-table-wrap">
                     {loading ? (
                         <div className="admin-loading">
-                            <Loader2 size={22} className="spin" /> Loading users...
+                            <Loader2 size={22} className="spin" /> Loading data...
                         </div>
                     ) : error ? (
                         <div className="admin-error"><AlertCircle size={14} /> {error}</div>
-                    ) : (
+                    ) : view === 'users' ? (
                         <table className="fm-table admin-table">
                             <thead>
                                 <tr>
@@ -295,6 +380,53 @@ const AdminView = () => {
                                         </td>
                                     </tr>
                                 ))}
+                            </tbody>
+                        </table>
+                    ) : (
+                        <table className="fm-table admin-table">
+                            <thead>
+                                <tr>
+                                    <th>Workspace Name</th>
+                                    <th>Members</th>
+                                    <th>Files</th>
+                                    <th>Total Storage</th>
+                                    <th>Created On</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {workspaces.length === 0 ? (
+                                    <tr><td colSpan="6" style={{ textAlign: 'center', padding: '40px', color: 'var(--text-muted)' }}>No workspaces found.</td></tr>
+                                ) : (
+                                    workspaces.map(ws => (
+                                        <tr key={ws._id} className="fm-table-row">
+                                            <td className="fm-name-cell">
+                                                <div className="admin-avatar-sm" style={{ background: '#f3f4f6', color: '#374151' }}><HardDrive size={14} /></div>
+                                                <span style={{ fontWeight: 600 }}>{ws.name}</span>
+                                            </td>
+                                            <td>
+                                                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                                                    <span className="fm-badge" style={{ alignSelf: 'flex-start' }}>{ws.members?.length || 0} members</span>
+                                                    <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                                                        Owner: {ws.members?.find(m => m.role === 'Owner')?.user?.username || 'Unknown'}
+                                                    </span>
+                                                </div>
+                                            </td>
+                                            <td>
+                                                <span className="fm-badge">{ws.fileCount || 0}</span>
+                                            </td>
+                                            <td style={{ fontWeight: 600, color: 'var(--text-main)' }}>
+                                                {formatBytes(ws.totalSize || 0)}
+                                            </td>
+                                            <td style={{ fontSize: '12.5px', color: 'var(--text-muted)' }}>{formatDate(ws.createdAt)}</td>
+                                            <td className="fm-actions-cell">
+                                                <button className="fm-icon-btn danger" title="Global Delete Workspace" onClick={() => openDeleteWorkspace(ws)}>
+                                                    <Trash2 size={13} />
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    ))
+                                )}
                             </tbody>
                         </table>
                     )}

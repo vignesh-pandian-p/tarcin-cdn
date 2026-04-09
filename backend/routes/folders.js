@@ -76,6 +76,10 @@ router.post('/', authMiddleware, workspaceAuth('Member'), async (req, res) => {
         await folder.save();
 
         res.status(201).json({ message: 'Folder created', folder });
+
+        const io = req.app.get('io');
+        const room = folder.workspaceId ? folder.workspaceId.toString() : folder.userId.toString();
+        io.to(room).emit('FOLDER_CREATED', folder);
     } catch (err) {
         console.error('Create folder error:', err);
         res.status(500).json({ message: 'Server error' });
@@ -156,6 +160,10 @@ router.patch('/:id', authMiddleware, async (req, res) => {
         await folder.save();
 
         res.json({ message: 'Folder renamed', folder });
+
+        const io = req.app.get('io');
+        const room = folder.workspaceId ? folder.workspaceId.toString() : folder.userId.toString();
+        io.to(room).emit('FOLDER_UPDATED', folder);
     } catch (err) {
         console.error('Rename folder error:', err);
         res.status(500).json({ message: 'Server error' });
@@ -183,6 +191,10 @@ router.delete('/:id', authMiddleware, async (req, res) => {
         // No quota decrement for soft deletion
 
         res.json({ message: 'Folder and all contents moved to trash' });
+
+        const io = req.app.get('io');
+        const room = folder.workspaceId ? folder.workspaceId.toString() : folder.userId.toString();
+        io.to(room).emit('FOLDER_DELETED', folder._id);
     } catch (err) {
         console.error('Delete folder error:', err);
         res.status(500).json({ message: 'Server error' });

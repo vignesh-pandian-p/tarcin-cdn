@@ -173,6 +173,10 @@ router.post('/upload', authMiddleware, uploadMiddleware, workspaceAuth('Member')
             message: `${type.charAt(0).toUpperCase() + type.slice(1)} uploaded successfully`,
             image: asset, // Keeping 'image' key for frontend compatibility for now
         });
+
+        const io = req.app.get('io');
+        const room = asset.workspaceId ? asset.workspaceId.toString() : asset.userId.toString();
+        io.to(room).emit('ASSET_CREATED', asset);
     } catch (err) {
         console.error('Upload error:', err);
         res.status(500).json({ message: err.message || 'Upload failed' });
@@ -229,6 +233,10 @@ router.patch('/:id', authMiddleware, async (req, res) => {
         await asset.save();
 
         res.json({ message: 'Asset renamed', image: asset });
+
+        const io = req.app.get('io');
+        const room = asset.workspaceId ? asset.workspaceId.toString() : asset.userId.toString();
+        io.to(room).emit('ASSET_UPDATED', asset);
     } catch (err) {
         console.error('Rename asset error:', err);
         res.status(500).json({ message: 'Server error' });
@@ -257,6 +265,10 @@ router.patch('/:id/move', authMiddleware, async (req, res) => {
         await asset.save();
 
         res.json({ message: 'Asset moved', image: asset });
+
+        const io = req.app.get('io');
+        const room = asset.workspaceId ? asset.workspaceId.toString() : asset.userId.toString();
+        io.to(room).emit('ASSET_UPDATED', asset);
     } catch (err) {
         console.error('Move asset error:', err);
         res.status(500).json({ message: 'Server error' });
@@ -285,6 +297,10 @@ router.delete('/:id', authMiddleware, async (req, res) => {
         await asset.save();
 
         res.json({ message: 'Asset moved to trash' });
+
+        const io = req.app.get('io');
+        const room = asset.workspaceId ? asset.workspaceId.toString() : asset.userId.toString();
+        io.to(room).emit('ASSET_DELETED', asset._id);
     } catch (err) {
         console.error('Delete error:', err);
         res.status(500).json({ message: 'Server error' });

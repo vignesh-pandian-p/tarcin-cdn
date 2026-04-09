@@ -238,4 +238,89 @@ router.post('/recalculate-all', async (req, res) => {
     }
 });
 
+// ─── GET /api/admin/workspaces — list all workspaces ──────────────────────────
+router.get('/workspaces', async (req, res) => {
+    try {
+        const workspaces = await Workspace.find().sort({ createdAt: -1 });
+        const populated = await Promise.all(workspaces.map(async (ws) => {
+            const memberDetails = await Promise.all(ws.members.map(async (m) => {
+                const user = await User.findOne({ userId: m.userId });
+                return {
+                    ...m.toObject(),
+                    user: user ? { username: user.username, email: user.email } : null
+                };
+            }));
+            
+            const fileCount = await Asset.countDocuments({ workspaceId: ws._id });
+            const totalSize = await Asset.aggregate([
+                { $match: { workspaceId: ws._id } },
+                { $group: { _id: null, total: { $sum: '$size' } } }
+            ]);
+
+            return {
+                ...ws.toObject(),
+                members: memberDetails,
+                fileCount,
+                totalSize: totalSize[0]?.total || 0,
+            };
+        }));
+        
+        res.json(populated);
+    } catch (err) {
+        console.error('Admin list workspaces error:', err);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
+// ─── DELETE /api/admin/workspaces/:id — global delete ─────────────────────────
+router.delete('/workspaces/:id', async (req, res) => {
+    try {
+        const workspace = await Workspace.findById(req.params.id);
+        if (!workspace) return res.status(404).json({ message: 'Workspace not found' });
+        
+        const workspaceId = workspace._id;
+        const memberUserIds = workspace.members.map(m => m.userId);
+
+        // 1. Find all assets
+        const assets = await Asset.find({ workspaceId });
+
+        // 2. Cascade delete files and update quotas
+        const quotaDeltas = {};
+        for (const asset of assets) {
+            if (!quotaDeltas[asset.userId]) quotaDeltas[asset.userId] = 0;
+            quotaDeltas[asset.userId] += asset.size;
+
+            const filePath = path.join(__dirname, '..', 'uploads', asset.userId, asset.filename);
+            if (fs.existsSync(filePath)) {
+                try { fs.unlinkSync(filePath); } catch (e) {}
+            }
+        }
+
+        for (const [userId, bytes] of Object.entries(quotaDeltas)) {
+            await User.updateOne({ userId }, { $inc: { usedBytes: -bytes } });
+        }
+
+        // 3. Clear DB
+        await Asset.deleteMany({ workspaceId });
+        await Folder.deleteMany({ workspaceId });
+
+        // 4. Delete Workspace
+        await Workspace.findByIdAndDelete(workspaceId);
+
+        res.json({ message: `Workspace "${workspace.name}" and all content deleted` });
+
+        // 5. Notify all members individually via their personal rooms
+        const io = req.app.get('io');
+        memberUserIds.forEach(uid => {
+            io.to(uid).emit('WORKSPACE_DELETED', workspaceId.toString());
+        });
+        // Also notify the general room for anyone currently in it
+        io.to(workspaceId.toString()).emit('WORKSPACE_DELETED', workspaceId.toString());
+
+    } catch (err) {
+        console.error('Admin delete workspace error:', err);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
 module.exports = router;

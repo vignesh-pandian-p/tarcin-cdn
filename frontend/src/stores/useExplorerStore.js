@@ -76,9 +76,7 @@ export const useExplorerStore = create((set, get) => ({
     createFolder: async (name, parentId) => {
         const wId = useWorkspaceStore.getState().currentWorkspace?._id || null
         const { data } = await api.post('/folders', { name, parentId: parentId || null, workspaceId: wId })
-        set(state => ({ 
-            folders: [data.folder, ...state.folders]
-        }))
+        // Removal: Manual set() removed to rely on socket event
         await get().fetchAllFolders()
         return data.folder
     },
@@ -123,9 +121,7 @@ export const useExplorerStore = create((set, get) => ({
                 }
             }
         })
-        set(state => ({
-            images: [data.image, ...state.images]
-        }))
+        // Removal: Manual set() removed to rely on socket event
         useAuthStore.getState().fetchMe()
         return data.image
     },
@@ -150,5 +146,52 @@ export const useExplorerStore = create((set, get) => ({
             images: state.images.filter(i => i._id !== imageId)
         }))
         useAuthStore.getState().fetchMe()
+    },
+
+    handleSocketEvent: (event, payload) => {
+        const { currentFolderId } = get()
+        
+        switch(event) {
+            case 'ASSET_CREATED':
+                if (payload.folderId === (currentFolderId || null)) {
+                    set(state => {
+                        if (state.images.find(i => i._id === payload._id)) return state;
+                        return { images: [payload, ...state.images] }
+                    });
+                }
+                break;
+            case 'ASSET_UPDATED':
+                set(state => ({
+                    images: state.images.map(i => i._id === payload._id ? payload : i)
+                }));
+                break;
+            case 'ASSET_DELETED':
+                set(state => ({
+                    images: state.images.filter(i => i._id !== payload)
+                }));
+                break;
+            case 'FOLDER_CREATED':
+                if (payload.parentId === (currentFolderId || null)) {
+                    set(state => {
+                        if (state.folders.find(f => f._id === payload._id)) return state;
+                        const newFolders = [...state.folders, payload].sort((a,b) => (a.name||'').localeCompare(b.name||''));
+                        return { folders: newFolders }
+                    });
+                }
+                get().fetchAllFolders();
+                break;
+            case 'FOLDER_UPDATED':
+                set(state => ({
+                    folders: state.folders.map(f => f._id === payload._id ? payload : f).sort((a,b) => (a.name||'').localeCompare(b.name||''))
+                }));
+                get().fetchAllFolders();
+                break;
+            case 'FOLDER_DELETED':
+                set(state => ({
+                    folders: state.folders.filter(f => f._id !== payload)
+                }));
+                get().fetchAllFolders();
+                break;
+        }
     }
 }))

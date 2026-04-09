@@ -91,6 +91,12 @@ router.post('/:id/invite', authMiddleware, workspaceAuth('Admin'), async (req, r
         await workspace.save();
         const wsObject = await populateWorkspaceMembers(workspace);
         res.json({ message: 'User invited successfully', workspace: wsObject });
+
+        const io = req.app.get('io');
+        // Notify the invited user specifically (their personal room)
+        io.to(userToInvite.userId).emit('WORKSPACE_ADDED', wsObject);
+        // Also notify existing members in the workspace room
+        io.to(workspace._id.toString()).emit('WORKSPACE_UPDATED', wsObject);
     } catch (error) {
         console.error('Invite Member Error:', error);
         res.status(500).json({ message: 'Server Error' });
@@ -125,6 +131,11 @@ router.patch('/:id/member/:userId', authMiddleware, workspaceAuth('Admin'), asyn
         await workspace.save();
         const wsObject = await populateWorkspaceMembers(workspace);
         res.json({ message: 'Role updated successfully', workspace: wsObject });
+
+        const io = req.app.get('io');
+        io.to(workspaceUrlId).emit('WORKSPACE_UPDATED', wsObject);
+        // Specific event for the affected user to refresh their permissions
+        io.to(targetUserId).emit('WORKSPACE_UPDATED', wsObject);
     } catch (error) {
         console.error('Update Role Error:', error);
         res.status(500).json({ message: 'Server Error' });
@@ -157,6 +168,13 @@ router.delete('/:id/member/:userId', authMiddleware, workspaceAuth('Admin'), asy
         await workspace.save();
 
         res.json({ message: 'Member removed successfully' });
+
+        const io = req.app.get('io');
+        // Notify the removed member
+        io.to(targetUserId).emit('WORKSPACE_REMOVED', workspaceUrlId);
+        // Sync for other members
+        const wsObject = await populateWorkspaceMembers(workspace);
+        io.to(workspaceUrlId).emit('WORKSPACE_UPDATED', wsObject);
     } catch (error) {
         console.error('Remove Member Error:', error);
         res.status(500).json({ message: 'Server Error' });
@@ -183,6 +201,9 @@ router.patch('/:id', authMiddleware, workspaceAuth('Admin'), async (req, res) =>
 
         const wsObject = await populateWorkspaceMembers(workspace);
         res.json({ message: 'Workspace renamed successfully', workspace: wsObject });
+
+        const io = req.app.get('io');
+        io.to(req.params.id).emit('WORKSPACE_UPDATED', wsObject);
     } catch (error) {
         console.error('Rename Workspace Error:', error);
         res.status(500).json({ message: 'Server Error' });
@@ -214,6 +235,13 @@ router.post('/:id/leave', authMiddleware, workspaceAuth('Viewer'), async (req, r
         await workspace.save();
 
         res.json({ message: 'You have left the workspace' });
+
+        const io = req.app.get('io');
+        // Notify others
+        const wsObject = await populateWorkspaceMembers(workspace);
+        io.to(req.params.id).emit('WORKSPACE_UPDATED', wsObject);
+        // Notify self (to clear state) - optional but helpful if multiple tabs
+        io.to(myUserId).emit('WORKSPACE_REMOVED', req.params.id);
     } catch (error) {
         console.error('Leave Workspace Error:', error);
         res.status(500).json({ message: 'Server Error' });
@@ -258,9 +286,16 @@ router.delete('/:id', authMiddleware, workspaceAuth('Owner'), async (req, res) =
         await Folder.deleteMany({ workspaceId });
 
         // 5. Delete the Workspace document itself
+        const memberUserIds = workspace.members.map(m => m.userId);
         await Workspace.findByIdAndDelete(workspaceId);
 
         res.json({ message: 'Workspace and all associated resources deleted successfully' });
+
+        const io = req.app.get('io');
+        memberUserIds.forEach(uid => {
+            io.to(uid).emit('WORKSPACE_DELETED', workspaceId.toString());
+        });
+        io.to(workspaceId.toString()).emit('WORKSPACE_DELETED', workspaceId.toString());
     } catch (error) {
         console.error('Delete Workspace Error:', error);
         res.status(500).json({ message: 'Server Error' });

@@ -9,13 +9,15 @@ import WorkspaceSwitcher from '../components/WorkspaceSwitcher'
 import WorkspaceSettingsModal from '../components/WorkspaceSettingsModal'
 import toast from 'react-hot-toast'
 import FolderIcon from '../components/FolderIcon.jsx'
+import FileIcon from '../components/FileIcon.jsx'
 import {
   ImageIcon, LogOut, HardDrive, Folder, FolderOpen, FolderPlus, FolderInput,
   Database, ChevronRight, Upload, LayoutGrid, LayoutDashboard, Grid2x2, Grid3x3, AlignLeft,
   Table2, Loader2, AlertCircle, Pencil, Trash2, ExternalLink, Link2, Check,
   ArrowUpDown, ArrowUp, ArrowDown, Eye, Shield, Film, FileText, Download, X,
-  FileSpreadsheet, Presentation, FileCode, Cloud, Menu
+  Presentation, FileCode, Cloud, Menu, User, Bell
 } from 'lucide-react'
+import { initiateSocketConnection, disconnectSocket, joinRoom, leaveRoom } from '../api/socket'
 
 const DashboardView = () => {
   const navigate = useNavigate()
@@ -35,6 +37,15 @@ const DashboardView = () => {
   // View mode: 'very-big' | 'extra-large' | 'medium' | 'small' | 'tiles' | 'list' | 'details'
   const [viewMode, setViewMode] = useState('medium')
   
+  const roleDisplay = useMemo(() => {
+    if (!currentWorkspace) return { label: 'Owner Mode', icon: Shield, color: '#fff', bg: '#3b82f6' }
+    if (myRole === 'Owner') return { label: 'Owner Mode', icon: Shield, color: '#fff', bg: '#3b82f6' }
+    if (myRole === 'Admin') return { label: 'Admin Mode', icon: Shield, color: '#fff', bg: '#3b82f6' }
+    if (myRole === 'Member') return { label: 'Member Mode', icon: User, color: '#fff', bg: '#3b82f6' }
+    if (myRole === 'Viewer') return { label: 'Viewer Mode', icon: Eye, color: '#fff', bg: '#3b82f6' }
+    return { label: 'Unknown Mode', icon: AlertCircle, color: '#fff', bg: '#3b82f6' }
+  }, [currentWorkspace, myRole])
+
   const folderIconSize = useMemo(() => {
     return { 'very-big': 80, 'extra-large': 56, medium: 44, small: 30 }[viewMode] || 44
   }, [viewMode])
@@ -114,7 +125,7 @@ const DashboardView = () => {
     moveImage: false,
     folderName: '', imageName: '', targetFolderId: null,
     targetItem: null, error: '', loading: false,
-    viewer: { isOpen: false, type: '', url: '', title: '', content: '', downloadUrl: '', zipData: null }
+    viewer: { isOpen: false, type: '', url: '', title: '', content: '', downloadUrl: '', zipData: null, extension: '', mimeType: '' }
   })
 
   const totalSizeMB = useMemo(() => {
@@ -125,9 +136,9 @@ const DashboardView = () => {
   function formatSize(bytes) {
     if (bytes === 0 || !bytes) return '0 B'
     if (bytes < 1024) return `${bytes} B`
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-    if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(2)} MB`
-    return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`
+    if (bytes < 1024 * 1024) return `${((bytes / 1024).toFixed(1))} KB`
+    if (bytes < 1024 * 1024 * 1024) return `${((bytes / 1024 / 1024).toFixed(2))} MB`
+    return `${((bytes / 1024 / 1024 / 1024).toFixed(2))} GB`
   }
 
   function formatDate(d) {
@@ -135,18 +146,6 @@ const DashboardView = () => {
     return new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
   }
 
-  function getFileEmoji(filename) {
-    const ext = (filename || '').split('.').pop().toLowerCase()
-    const map = {
-      pdf: '📄', doc: '📝', docx: '📝', xls: '📊', xlsx: '📊', csv: '📊',
-      ppt: '📊', pptx: '📊', txt: '📃', js: '📜', ts: '📜', jsx: '📜', tsx: '📜',
-      py: '🐍', html: '🌐', css: '🎨', json: '🔧', xml: '🔧', zip: '🗜️',
-      rar: '🗜️', gz: '🗜️', tar: '🗜️', '7z': '🗜️', png: '🖼️', jpg: '🖼️',
-      jpeg: '🖼️', gif: '🖼️', svg: '🖼️', mp4: '🎬', avi: '🎬', mp3: '🎵',
-      wav: '🎵', exe: '⚙️', sh: '💻', bat: '💻',
-    }
-    return map[ext] || '📎'
-  }
 
   const closeModals = () => {
     setModal({
@@ -154,7 +153,7 @@ const DashboardView = () => {
       moveImage: false,
       folderName: '', imageName: '', targetFolderId: null,
       targetItem: null, error: '', loading: false,
-      viewer: { isOpen: false, type: '', url: '', title: '', content: '', downloadUrl: '', zipData: null }
+      viewer: { isOpen: false, type: '', url: '', title: '', content: '', downloadUrl: '', zipData: null, extension: '', mimeType: '' }
     })
   }
 
@@ -340,36 +339,37 @@ const DashboardView = () => {
 
     // Images
     if (asset.type === 'image') {
-        setModal(prev => ({ ...prev, viewer: { isOpen: true, type: 'image', url: asset.cdnUrl, title: asset.originalName, downloadUrl: getDownloadUrl(asset) } }))
+        setModal(prev => ({ ...prev, viewer: { isOpen: true, type: 'image', url: asset.cdnUrl, title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: asset.originalName?.split('.').pop() } }))
         return
     }
 
     // Videos
     if (asset.type === 'video') {
-        setModal(prev => ({ ...prev, viewer: { isOpen: true, type: 'video', url: asset.cdnUrl, title: asset.originalName, downloadUrl: getDownloadUrl(asset) } }))
+        setModal(prev => ({ ...prev, viewer: { isOpen: true, type: 'video', url: asset.cdnUrl, title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: asset.originalName?.split('.').pop() } }))
         return
     }
 
     // PDF — native browser rendering
     if (asset.mimeType === 'application/pdf') {
-        setModal(prev => ({ ...prev, viewer: { isOpen: true, type: 'pdf', url: asset.cdnUrl, title: asset.originalName, downloadUrl: getDownloadUrl(asset) } }))
+        setModal(prev => ({ ...prev, viewer: { isOpen: true, type: 'pdf', url: asset.cdnUrl, title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: asset.originalName?.split('.').pop() } }))
         return
     }
 
     // Office Documents — Preview using cdn-info (share page) style
     if (isConvertible) {
-        setModal(prev => ({ ...prev, viewer: { isOpen: true, type: 'office', url: getShareUrl(asset, true), title: asset.originalName, downloadUrl: getDownloadUrl(asset) } }))
+        setModal(prev => ({ ...prev, viewer: { isOpen: true, type: 'office', url: getShareUrl(asset, true), title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: asset.originalName?.split('.').pop() } }))
         return
     }
 
     // Plain text types
     if (asset.type === 'document' && textTypes.includes(asset.mimeType)) {
-        setModal(prev => ({ ...prev, viewer: { isOpen: true, type: 'text', title: asset.originalName, content: 'Loading...', downloadUrl: getDownloadUrl(asset) }, loading: true }))
+        setModal(prev => ({ ...prev, viewer: { isOpen: true, type: 'text', title: asset.originalName, content: 'Loading...', downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: asset.originalName?.split('.').pop() }, loading: true }))
         try {
             const response = await fetch(asset.cdnUrl)
             const text = await response.text()
+            setModal(prev => ({ ...prev, viewer: { ...prev.viewer, content: text }, loading: false }))
         } catch (err) {
-            setModal(prev => ({ ...prev, viewer: { isOpen: true, type: 'text', title: asset.originalName, content: 'Error loading file content.', downloadUrl: asset.cdnUrl }, loading: false }))
+            setModal(prev => ({ ...prev, viewer: { ...prev.viewer, content: 'Error loading file content.' }, loading: false }))
         }
         return
     }
@@ -390,6 +390,8 @@ const DashboardView = () => {
                 url: '',
                 content: loadingMsg,
                 zipData: null,
+                mimeType: asset.mimeType,
+                extension: asset.originalName?.split('.').pop()
             }
         }))
 
@@ -482,13 +484,151 @@ const DashboardView = () => {
     // 3. Initial Fetch
     explorerStore.fetchContents()
     explorerStore.fetchAllFolders()
+    workspaceStore.fetchWorkspaces() // Fetch workspaces explicitly on mount
     authStore.fetchMe()
   }, [])
+
+  // 5. Socket Connection & Subscription
+  useEffect(() => {
+    const token = localStorage.getItem('cdn_token')
+    if (!token) return
+
+    const socket = initiateSocketConnection(token)
+
+    // Listen for events and update store
+    socket.on('ASSET_CREATED', (asset) => explorerStore.handleSocketEvent('ASSET_CREATED', asset))
+    socket.on('ASSET_UPDATED', (asset) => explorerStore.handleSocketEvent('ASSET_UPDATED', asset))
+    socket.on('ASSET_DELETED', (assetId) => explorerStore.handleSocketEvent('ASSET_DELETED', assetId))
+    socket.on('FOLDER_CREATED', (folder) => explorerStore.handleSocketEvent('FOLDER_CREATED', folder))
+    socket.on('FOLDER_UPDATED', (folder) => explorerStore.handleSocketEvent('FOLDER_UPDATED', folder))
+    socket.on('FOLDER_UPDATED', (folder) => explorerStore.handleSocketEvent('FOLDER_UPDATED', folder))
+    socket.on('FOLDER_DELETED', (folderId) => explorerStore.handleSocketEvent('FOLDER_DELETED', folderId))
+
+    // Workspace Events
+    socket.on('WORKSPACE_ADDED', (workspace) => {
+        workspaceStore.handleSocketEvent('WORKSPACE_ADDED', workspace)
+        toast.success(`You've been invited to workspace: ${workspace.name}`)
+    })
+    socket.on('WORKSPACE_UPDATED', (workspace) => {
+        workspaceStore.handleSocketEvent('WORKSPACE_UPDATED', workspace)
+    })
+    socket.on('WORKSPACE_REMOVED', (workspaceId) => {
+        const ws = workspaceStore.workspaces.find(w => w._id === workspaceId)
+        workspaceStore.handleSocketEvent('WORKSPACE_REMOVED', workspaceId)
+        if (ws) toast.error(`You've been removed from workspace: ${ws.name}`)
+        if (workspaceStore.currentWorkspace?._id === workspaceId) {
+            handleSelectPersonal()
+        }
+    })
+    socket.on('WORKSPACE_DELETED', (workspaceId) => {
+        workspaceStore.handleSocketEvent('WORKSPACE_DELETED', workspaceId)
+        toast.error("A workspace you were in has been deleted")
+        if (workspaceStore.currentWorkspace?._id === workspaceId) {
+            handleSelectPersonal()
+        }
+    })
+
+    return () => {
+      disconnectSocket()
+    }
+  }, [])
+
+  useEffect(() => {
+    const roomId = currentWorkspace?._id || authStore.user?.userId
+    if (roomId) {
+        joinRoom(roomId)
+        return () => leaveRoom(roomId)
+    }
+  }, [currentWorkspace?._id, authStore.user?.userId])
+
+  // 4. Role Assignment Notification (Member / Viewer)
+  useEffect(() => {
+    // Only proceed if we have workspaces and user data
+    if (workspaceStore.workspaces.length === 0 || !authStore.user) return
+
+    const storageKey = `tarcin_notified_workspaces_v4_${authStore.user?.userId}`
+    const notifiedMapStr = localStorage.getItem(storageKey) || '{}'
+    let notifiedMap = {}
+    try {
+      notifiedMap = JSON.parse(notifiedMapStr)
+    } catch (e) {
+      notifiedMap = {}
+    }
+
+    let hasChanged = false
+    const currentUserId = authStore.user?.userId
+    const eligibleForNotify = []
+    workspaceStore.workspaces.forEach(ws => {
+      const myMember = ws.members?.find(m => m.userId === currentUserId)
+      const myRole = myMember?.role
+      
+      if ((myRole === 'Member' || myRole === 'Viewer') && notifiedMap[ws._id] !== myRole) {
+        eligibleForNotify.push({ ...ws, myRole })
+      } 
+      else if (notifiedMap[ws._id] !== myRole) {
+        notifiedMap[ws._id] = myRole
+        hasChanged = true
+      }
+    })
+
+    if (eligibleForNotify.length > 0) {
+      // Sort by createdAt descending to find the latest
+      eligibleForNotify.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+      
+      const latest = eligibleForNotify[0]
+      const owner = latest.members?.find(m => m.role === 'Owner')
+      const adminName = owner?.user?.username || 'An administrator'
+      
+      toast((t) => (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: '280px' }}>
+          <div style={{ 
+            background: '#3b82f6', 
+            color: '#fff', 
+            borderRadius: '50%', 
+            width: '32px', 
+            height: '32px', 
+            display: 'flex', 
+            alignItems: 'center', 
+            justifyContent: 'center',
+            flexShrink: 0
+          }}>
+            {latest.myRole === 'Viewer' ? <Eye size={18} /> : <User size={18} />}
+          </div>
+          <div>
+            <div style={{ fontSize: '13px', fontWeight: 600, color: '#111827' }}>Workspace Access Added</div>
+            <div style={{ fontSize: '12px', color: '#4b5563', lineHeight: '1.4' }}>
+              <b>{adminName}</b> added you as a <b>{latest.myRole}</b> in <b>{latest.name}</b>
+            </div>
+          </div>
+        </div>
+      ), { 
+        duration: 7000, 
+        position: 'bottom-right',
+        style: {
+          borderRadius: '10px',
+          background: '#fff',
+          color: '#333',
+          boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
+          border: '1px solid #e5e7eb'
+        }
+      })
+
+      // Mark ALL eligible as notified so they don't show up individually
+      eligibleForNotify.forEach(ws => {
+        notifiedMap[ws._id] = ws.myRole
+      })
+      hasChanged = true
+    }
+
+    if (hasChanged) {
+      localStorage.setItem(storageKey, JSON.stringify(notifiedMap))
+    }
+  }, [workspaceStore.workspaces, authStore.user])
 
   return (
     <div className={`fm-app ${!uiStore.isSidebarOpen ? 'sidebar-collapsed' : ''}`}>
       {/* ===== Top Bar ===== */}
-      <header className="fm-topbar">
+      <header className="fm-topbar" style={{ position: 'relative' }}>
         <div className="fm-topbar-left">
           <button className="fm-sidebar-toggle" onClick={uiStore.toggleSidebar} title={uiStore.isSidebarOpen ? "Collapse Sidebar" : "Expand Sidebar"}>
             <Menu size={18} />
@@ -497,6 +637,28 @@ const DashboardView = () => {
             <ImageIcon size={18} /> TarcinCDN
           </div>
         </div>
+
+        {/* Center Mode Indicator */}
+        <div style={{ position: 'absolute', left: '50%', transform: 'translateX(-50%)', zIndex: 70 }}>
+            {roleDisplay && (
+                <div style={{ 
+                    display: 'flex', 
+                    alignItems: 'center', 
+                    gap: '6px', 
+                    color: roleDisplay.color, 
+                    background: roleDisplay.bg,
+                    padding: '3px 14px',
+                    borderRadius: '20px',
+                    fontSize: '12px', 
+                    fontWeight: 700,
+                    boxShadow: '0 2px 8px rgba(0,0,0,0.2)',
+                    whiteSpace: 'nowrap'
+                }}>
+                    <roleDisplay.icon size={14} /> {roleDisplay.label}
+                </div>
+            )}
+        </div>
+
         <div className="fm-topbar-right">
           {authStore.isAdmin && (
             <button className="admin-panel-btn" onClick={() => navigate('/admin')}>
@@ -515,7 +677,7 @@ const DashboardView = () => {
       <div className="fm-ribbon">
         {/* New / Upload */}
         <div className="fm-ribbon-group">
-          {!isViewer ? (
+          {!isViewer && (
               <>
                 <button className="fm-ribbon-btn" onClick={openNewFolder}>
                   <FolderPlus size={22} /><span>New Folder</span>
@@ -524,10 +686,6 @@ const DashboardView = () => {
                   <Upload size={22} /><span>Upload</span>
                 </button>
               </>
-          ) : (
-              <div style={{ padding: '0 10px', color: 'var(--text-muted)', fontSize: '13px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <Eye size={16} /> Viewer Mode
-              </div>
           )}
         </div>
 
@@ -598,9 +756,7 @@ const DashboardView = () => {
         <aside className="fm-sidebar">
           
           <div className="fm-sidebar-section">
-            <span className="fm-sidebar-label">
-                <LayoutGrid size={12} /> NAVIGATION ROOTS
-            </span>
+            
             
             <button 
               className={`nav-root-card ${!currentWorkspace ? 'active' : ''}`}
@@ -650,6 +806,9 @@ const DashboardView = () => {
             </div>
             <div className="fm-storage-text" style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '8px' }}>
               <strong>{formatSize(authStore.user?.usedBytes)}</strong> used of {formatSize(authStore.user?.quotaBytes)}
+            </div>
+            <div style={{ fontSize: '10px', color: 'var(--text-muted)', marginTop: '4px', opacity: 0.8 }}>
+              Includes items in your <span style={{ textDecoration: 'underline', cursor: 'pointer' }} onClick={() => navigate('/trash')}>Trash Bin</span>.
             </div>
           </div>
 
@@ -732,16 +891,11 @@ const DashboardView = () => {
                                 <video src={image.cdnUrl} className="fm-video-preview" muted onMouseOver={e => e.target.play()} onMouseOut={e => { e.target.pause(); e.target.currentTime = 0; }} />
                             ) : image.type === 'document' ? (
                                 <div className="fm-document-preview">
-                                    {image.mimeType?.includes('spreadsheet') || image.mimeType === 'text/csv' || image.mimeType?.includes('excel') ? (
-                                        <FileSpreadsheet size={folderIconSize * 0.8} />
-                                    ) : image.mimeType?.includes('presentation') || image.mimeType?.includes('powerpoint') ? (
-                                        <Presentation size={folderIconSize * 0.8} />
-                                    ) : image.mimeType === 'application/json' || image.mimeType === 'application/xml' || image.mimeType === 'text/html' ? (
-                                        <FileCode size={folderIconSize * 0.8} />
-                                    ) : (
-                                        <FileText size={folderIconSize * 0.8} />
-                                    )}
-                                    <span className="fm-ext-badge">{image.mimeType?.split('/')[1]?.toUpperCase() || 'DOC'}</span>
+                                    <FileIcon 
+                                        extension={image.originalName?.split('.').pop()} 
+                                        mimeType={image.mimeType} 
+                                        size={folderIconSize * 0.9} 
+                                    />
                                 </div>
                             ) : (
                                 <img src={image.cdnUrl} alt={image.originalName} loading="lazy" />
@@ -790,15 +944,11 @@ const DashboardView = () => {
                                 <div className="fm-video-list-icon"><Film size={14} /></div>
                             ) : image.type === 'document' ? (
                                 <div className="fm-document-list-icon">
-                                    {image.mimeType?.includes('spreadsheet') || image.mimeType === 'text/csv' || image.mimeType?.includes('excel') ? (
-                                        <FileSpreadsheet size={14} />
-                                    ) : image.mimeType?.includes('presentation') || image.mimeType?.includes('powerpoint') ? (
-                                        <Presentation size={14} />
-                                    ) : image.mimeType === 'application/json' || image.mimeType === 'application/xml' || image.mimeType === 'text/html' ? (
-                                        <FileCode size={14} />
-                                    ) : (
-                                        <FileText size={14} />
-                                    )}
+                                    <FileIcon 
+                                        extension={image.originalName?.split('.').pop()} 
+                                        mimeType={image.mimeType} 
+                                        size={18} 
+                                    />
                                 </div>
                             ) : (
                                 <img src={image.cdnUrl} alt={image.originalName} loading="lazy" />
@@ -864,15 +1014,11 @@ const DashboardView = () => {
                                         <div className="fm-video-table-icon"><Film size={14} /></div>
                                     ) : image.type === 'document' ? (
                                         <div className="fm-document-table-icon">
-                                            {image.mimeType?.includes('spreadsheet') || image.mimeType === 'text/csv' || image.mimeType?.includes('excel') ? (
-                                                <FileSpreadsheet size={14} />
-                                            ) : image.mimeType?.includes('presentation') || image.mimeType?.includes('powerpoint') ? (
-                                                <Presentation size={14} />
-                                            ) : image.mimeType === 'application/json' || image.mimeType === 'application/xml' || image.mimeType === 'text/html' ? (
-                                                <FileCode size={14} />
-                                            ) : (
-                                                <FileText size={14} />
-                                            )}
+                                            <FileIcon 
+                                                extension={image.originalName?.split('.').pop()} 
+                                                mimeType={image.mimeType} 
+                                                size={18} 
+                                            />
                                         </div>
                                     ) : (
                                         <img src={image.cdnUrl} alt={image.originalName} />
@@ -1012,7 +1158,7 @@ const DashboardView = () => {
           <div className="fm-modal" style={{ width: '90%', maxWidth: '1000px', height: '85vh', display: 'flex', flexDirection: 'column' }} onClick={(e) => e.stopPropagation()}>
             <div className="fm-modal-titlebar" style={{ background: '#f8f9fa', borderBottom: '1px solid #e5e5e5', display: 'flex', justifyContent: 'space-between' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', overflow: 'hidden' }}>
-                   <FileText size={16} color="var(--primary)" />
+                   <FileIcon size={20} mimeType={modal.viewer.mimeType} extension={modal.viewer.extension} />
                    <h3 style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '14px', margin: 0 }}>{modal.viewer.title}</h3>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -1081,11 +1227,11 @@ const DashboardView = () => {
                     {/* ZIP header/summary */}
                     <div style={{
                       padding: '12px 20px', background: '#f8f9fa', borderBottom: '1px solid #e5e5e5',
-                      display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap', fontSize: '12px', color: '#555'
+                      display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '12px', color: '#555'
                     }}>
-                      <span style={{ fontWeight: 600, color: '#202124' }}>{modal.viewer.zipData.filename}</span>
-                      <span>{modal.viewer.zipData.totalEntries} items</span>
-                      <span>{formatSize(modal.viewer.zipData.totalSize)} total</span>
+                      <FileIcon size={18} mimeType="application/zip" />
+                      <span style={{ fontWeight: 600, color: '#202124' }}>Contents of {modal.viewer.zipData.filename}</span>
+                      <span style={{ marginLeft: '8px', opacity: 0.7 }}>({modal.viewer.zipData.totalEntries} items, {formatSize(modal.viewer.zipData.totalSize)} total)</span>
                     </div>
                     {/* File entries */}
                     <div style={{ padding: '8px 0' }}>
@@ -1096,8 +1242,12 @@ const DashboardView = () => {
                           fontSize: '13px', color: entry.isDirectory ? '#1a73e8' : '#202124',
                           background: idx % 2 === 0 ? '#fff' : '#fafafa'
                         }}>
-                          <span style={{ fontSize: '16px', minWidth: '20px', textAlign: 'center' }}>
-                            {entry.isDirectory ? '📁' : getFileEmoji(entry.name)}
+                          <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: '20px' }}>
+                            {entry.isDirectory ? (
+                              <Folder size={16} color="#1a73e8" />
+                            ) : (
+                              <FileIcon size={16} extension={entry.name?.split('.').pop()} />
+                            )}
                           </span>
                           <span style={{ flex: 1, wordBreak: 'break-all', fontFamily: 'monospace', fontSize: '12px' }}>{entry.name}</span>
                           {!entry.isDirectory && (
