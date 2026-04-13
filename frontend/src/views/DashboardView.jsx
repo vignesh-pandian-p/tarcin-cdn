@@ -495,51 +495,62 @@ const DashboardView = () => {
 
     const socket = initiateSocketConnection(token)
 
-    // Listen for events and update store
-    socket.on('ASSET_CREATED', (asset) => explorerStore.handleSocketEvent('ASSET_CREATED', asset))
-    socket.on('ASSET_UPDATED', (asset) => explorerStore.handleSocketEvent('ASSET_UPDATED', asset))
-    socket.on('ASSET_DELETED', (assetId) => explorerStore.handleSocketEvent('ASSET_DELETED', assetId))
-    socket.on('FOLDER_CREATED', (folder) => explorerStore.handleSocketEvent('FOLDER_CREATED', folder))
-    socket.on('FOLDER_UPDATED', (folder) => explorerStore.handleSocketEvent('FOLDER_UPDATED', folder))
-    socket.on('FOLDER_UPDATED', (folder) => explorerStore.handleSocketEvent('FOLDER_UPDATED', folder))
-    socket.on('FOLDER_DELETED', (folderId) => explorerStore.handleSocketEvent('FOLDER_DELETED', folderId))
-
-    // Workspace Events
-    socket.on('WORKSPACE_ADDED', (workspace) => {
-        workspaceStore.handleSocketEvent('WORKSPACE_ADDED', workspace)
-        toast.success(`You've been invited to workspace: ${workspace.name}`)
-    })
-    socket.on('WORKSPACE_UPDATED', (workspace) => {
-        workspaceStore.handleSocketEvent('WORKSPACE_UPDATED', workspace)
-    })
-    socket.on('WORKSPACE_REMOVED', (workspaceId) => {
-        const ws = workspaceStore.workspaces.find(w => w._id === workspaceId)
-        workspaceStore.handleSocketEvent('WORKSPACE_REMOVED', workspaceId)
+    const scAssetCreated = (asset) => explorerStore.handleSocketEvent('ASSET_CREATED', asset)
+    const scAssetUpdated = (asset) => explorerStore.handleSocketEvent('ASSET_UPDATED', asset)
+    const scAssetDeleted = (id) => explorerStore.handleSocketEvent('ASSET_DELETED', id)
+    const scFolderCreated = (folder) => explorerStore.handleSocketEvent('FOLDER_CREATED', folder)
+    const scFolderUpdated = (folder) => explorerStore.handleSocketEvent('FOLDER_UPDATED', folder)
+    const scFolderDeleted = (id) => explorerStore.handleSocketEvent('FOLDER_DELETED', id)
+    const scWorkspaceAdded = (ws) => {
+        workspaceStore.handleSocketEvent('WORKSPACE_ADDED', ws)
+        toast.success(`You've been invited to workspace: ${ws.name}`)
+    }
+    const scWorkspaceUpdated = (ws) => workspaceStore.handleSocketEvent('WORKSPACE_UPDATED', ws)
+    const scWorkspaceRemoved = (id) => {
+        const ws = workspaceStore.workspaces.find(w => w._id === id)
+        workspaceStore.handleSocketEvent('WORKSPACE_REMOVED', id)
         if (ws) toast.error(`You've been removed from workspace: ${ws.name}`)
-        if (workspaceStore.currentWorkspace?._id === workspaceId) {
-            handleSelectPersonal()
-        }
-    })
-    socket.on('WORKSPACE_DELETED', (workspaceId) => {
-        workspaceStore.handleSocketEvent('WORKSPACE_DELETED', workspaceId)
+        if (workspaceStore.currentWorkspace?._id === id) handleSelectPersonal()
+    }
+    const scWorkspaceDeleted = (id) => {
+        workspaceStore.handleSocketEvent('WORKSPACE_DELETED', id)
         toast.error("A workspace you were in has been deleted")
-        if (workspaceStore.currentWorkspace?._id === workspaceId) {
-            handleSelectPersonal()
-        }
-    })
+        if (workspaceStore.currentWorkspace?._id === id) handleSelectPersonal()
+    }
+
+    socket.on('ASSET_CREATED', scAssetCreated)
+    socket.on('ASSET_UPDATED', scAssetUpdated)
+    socket.on('ASSET_DELETED', scAssetDeleted)
+    socket.on('FOLDER_CREATED', scFolderCreated)
+    socket.on('FOLDER_UPDATED', scFolderUpdated)
+    socket.on('FOLDER_DELETED', scFolderDeleted)
+    socket.on('WORKSPACE_ADDED', scWorkspaceAdded)
+    socket.on('WORKSPACE_UPDATED', scWorkspaceUpdated)
+    socket.on('WORKSPACE_REMOVED', scWorkspaceRemoved)
+    socket.on('WORKSPACE_DELETED', scWorkspaceDeleted)
 
     return () => {
+      socket.off('ASSET_CREATED', scAssetCreated)
+      socket.off('ASSET_UPDATED', scAssetUpdated)
+      socket.off('ASSET_DELETED', scAssetDeleted)
+      socket.off('FOLDER_CREATED', scFolderCreated)
+      socket.off('FOLDER_UPDATED', scFolderUpdated)
+      socket.off('FOLDER_DELETED', scFolderDeleted)
+      socket.off('WORKSPACE_ADDED', scWorkspaceAdded)
+      socket.off('WORKSPACE_UPDATED', scWorkspaceUpdated)
+      socket.off('WORKSPACE_REMOVED', scWorkspaceRemoved)
+      socket.off('WORKSPACE_DELETED', scWorkspaceDeleted)
       disconnectSocket()
     }
   }, [])
 
   useEffect(() => {
-    const roomId = currentWorkspace?._id || authStore.user?.userId
-    if (roomId) {
-        joinRoom(roomId)
-        return () => leaveRoom(roomId)
+    const workspaceId = currentWorkspace?._id
+    if (workspaceId) {
+        joinRoom(workspaceId)
+        return () => leaveRoom(workspaceId)
     }
-  }, [currentWorkspace?._id, authStore.user?.userId])
+  }, [currentWorkspace?._id])
 
   // 4. Role Assignment Notification (Member / Viewer)
   useEffect(() => {

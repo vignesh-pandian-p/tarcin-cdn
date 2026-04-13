@@ -67,6 +67,10 @@ router.post('/', authMiddleware, async (req, res) => {
         await workspace.save();
         const wsObject = await populateWorkspaceMembers(workspace);
         res.status(201).json({ message: 'Workspace created', workspace: wsObject });
+
+        // Real-time notify the creator (for multi-tab sync)
+        const io = req.app.get('io');
+        io.to(req.user.userId).emit('WORKSPACE_ADDED', wsObject);
     } catch (error) {
         console.error('Create Workspace Error:', error);
         res.status(500).json({ message: 'Server Error' });

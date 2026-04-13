@@ -1,4 +1,4 @@
-require('dotenv').config();
+require('dotenv').config(); // Trigger restart
 const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
@@ -32,6 +32,8 @@ app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
 const server = http.createServer(app);
+
+// Socket.io initialization with Authentication
 const io = new Server(server, {
     cors: {
         origin: ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:5174', 'https://cdn.tarcin.com'],
@@ -39,10 +41,27 @@ const io = new Server(server, {
     }
 });
 
-// Attach io to app so routes can access it via req.app.get('io')
-app.set('io', io);
+// Socket.io Middleware for Authentication
+const jwt = require('jsonwebtoken');
+io.use((socket, next) => {
+    try {
+        const token = socket.handshake.auth.token;
+        if (!token) return next(new Error('Authentication error'));
+        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        socket.user = decoded;
+        next();
+    } catch (err) {
+        next(new Error('Authentication error'));
+    }
+});
 
 io.on('connection', (socket) => {
+    // Automatically join the user to their own personal room (for invites, storage sync, etc.)
+    if (socket.user && socket.user.userId) {
+        socket.join(socket.user.userId);
+        console.log(`Socket [${socket.id}] joined personal room: ${socket.user.userId}`);
+    }
+
     socket.on('join_workspace', (workspaceId) => {
         if (workspaceId) {
             socket.join(workspaceId);
@@ -54,7 +73,14 @@ io.on('connection', (socket) => {
             socket.leave(workspaceId);
         }
     });
+
+    socket.on('disconnect', () => {
+        console.log(`Socket disconnected: ${socket.id}`);
+    });
 });
+
+// Attach io to app so routes can access it via req.app.get('io')
+app.set('io', io);
 
 // ── MIME types that browsers can render inline natively ──────────────────────
 const INLINE_MIME_TYPES = new Set([
