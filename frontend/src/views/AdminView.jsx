@@ -5,7 +5,7 @@ import { useConfirmStore } from '../stores/useConfirmStore'
 import api from '../api/axios'
 import toast from 'react-hot-toast'
 import {
-  ImageIcon, LogOut, Shield, Users, User, UserCheck, UserPlus, LayoutGrid,
+  ImageIcon, LogOut, Shield, ShieldAlert, Users, User, UserCheck, UserPlus, LayoutGrid,
   Loader2, AlertCircle, Trash2, KeyRound, Mail, Lock, HardDrive, File, RefreshCw, Eye,
   Database
 } from 'lucide-react'
@@ -132,6 +132,26 @@ const AdminView = () => {
             toast.success("User deleted successfully")
         } catch (err) {
             toast.error(err.response?.data?.message || 'Failed to delete user')
+        } finally {
+            setLoading(false)
+        }
+    }
+
+    const handleReset2FA = async (u) => {
+        const confirmed = await ask({
+            title: `Reset 2FA for ${u.username}?`,
+            message: `This will clear their existing secret and require them to set up 2FA again on their next login. Continue?`,
+            confirmText: 'Reset 2FA',
+            isDanger: true
+        })
+        if (!confirmed) return
+
+        setLoading(true)
+        try {
+            await api.post(`/admin/users/${u._id}/2fa/reset`)
+            toast.success(`2FA reset for ${u.username}`)
+        } catch (err) {
+            toast.error(err.response?.data?.message || 'Failed to reset 2FA')
         } finally {
             setLoading(false)
         }
@@ -368,6 +388,9 @@ const AdminView = () => {
                                         <td className="fm-actions-cell">
                                             <button className="fm-icon-btn" title="Set Storage Quota" onClick={() => openUpdateQuota(u)}>
                                                 <HardDrive size={13} />
+                                            </button>
+                                            <button className="fm-icon-btn" title="Reset 2FA Security" onClick={() => handleReset2FA(u)}>
+                                                <ShieldAlert size={13} />
                                             </button>
                                             <button className="fm-icon-btn" title="Reset Password" onClick={() => openResetPassword(u)}>
                                                 <KeyRound size={13} />

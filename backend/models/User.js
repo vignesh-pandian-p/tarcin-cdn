@@ -29,6 +29,20 @@ const userSchema = new mongoose.Schema({
         enum: ['admin', 'user'],
         default: 'user',
     },
+    twoFactorEnabled: {
+        type: Boolean,
+        default: true,
+    },
+    twoFactorSecret: {
+        type: String,
+    },
+    twoFactorSetupCompleted: {
+        type: Boolean,
+        default: false,
+    },
+    twoFactorTempSecret: {
+        type: String,
+    },
     usedBytes: {
         type: Number,
         default: 0,

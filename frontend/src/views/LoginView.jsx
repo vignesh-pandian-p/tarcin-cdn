@@ -11,7 +11,7 @@ import './LoginView.css'
 
 const LoginView = () => {
   const navigate = useNavigate()
-  const { setAuth } = useAuthStore()
+  const { setAuth, setPendingAuth } = useAuthStore()
   
   const [form, setForm] = useState({ email: '', password: '' })
   const [error, setError] = useState('')
@@ -29,6 +29,21 @@ const LoginView = () => {
     setLoading(true)
     try {
       const { data } = await api.post('/auth/login', form)
+      
+      if (data.requires2FASetup) {
+        setPendingAuth(data.tempToken, data.user)
+        toast.success("Password verified. Please set up 2FA.")
+        navigate('/login/2fa-setup')
+        return
+      }
+
+      if (data.requires2FA) {
+        setPendingAuth(data.tempToken, data.user)
+        toast.success("Password verified. Please enter OTP.")
+        navigate('/login/2fa')
+        return
+      }
+
       setAuth(data.token, data.user)
       toast.success("Login successful")
       navigate('/dashboard')

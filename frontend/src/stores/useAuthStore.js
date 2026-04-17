@@ -7,6 +7,9 @@ export const useAuthStore = create((set, get) => ({
     isLoggedIn: !!(localStorage.getItem('cdn_token') || null),
     isAdmin: JSON.parse(localStorage.getItem('cdn_user') || 'null')?.role === 'admin',
 
+    tempToken: null,
+    pendingUser: null,
+
     setAuth: (tokenValue, userData) => {
         localStorage.setItem('cdn_token', tokenValue)
         localStorage.setItem('cdn_user', JSON.stringify(userData))
@@ -14,8 +17,18 @@ export const useAuthStore = create((set, get) => ({
             token: tokenValue, 
             user: userData, 
             isLoggedIn: true, 
-            isAdmin: userData?.role === 'admin' 
+            isAdmin: userData?.role === 'admin',
+            tempToken: null,
+            pendingUser: null
         })
+    },
+
+    setPendingAuth: (tempToken, user) => {
+        set({ tempToken, pendingUser: user })
+    },
+
+    clearPendingAuth: () => {
+        set({ tempToken: null, pendingUser: null })
     },
 
     fetchMe: async () => {

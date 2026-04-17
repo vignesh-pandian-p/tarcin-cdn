@@ -323,4 +323,22 @@ router.delete('/workspaces/:id', async (req, res) => {
     }
 });
 
+// ─── POST /api/admin/users/:id/2fa/reset — reset a user's 2FA ───────────────
+router.post('/users/:id/2fa/reset', async (req, res) => {
+    try {
+        const user = await User.findById(req.params.id);
+        if (!user) return res.status(404).json({ message: 'User not found' });
+
+        user.twoFactorSecret = undefined;
+        user.twoFactorTempSecret = undefined;
+        user.twoFactorSetupCompleted = false;
+        await user.save();
+
+        res.json({ message: `2FA reset for user "${user.username}"` });
+    } catch (err) {
+        console.error('Admin reset 2FA error:', err);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
 module.exports = router;
