@@ -9,6 +9,7 @@ const authMiddleware = require('../middleware/auth');
 const speakeasy = require('speakeasy');
 const QRCode = require('qrcode');
 const { encrypt, decrypt } = require('../utils/cryptoUtils');
+const loginLimiter = require('../middleware/loginLimiter');
 
 const router = express.Router();
 
@@ -43,23 +44,71 @@ router.get('/me', authMiddleware, async (req, res) => {
 });
 
 // POST /api/auth/login
-router.post('/login', async (req, res) => {
+router.post('/login', loginLimiter, async (req, res) => {
     try {
         const { email, password } = req.body;
+        const ip = req.ip || req.connection.remoteAddress;
 
         if (!email || !password) {
             return res.status(400).json({ message: 'Email and password are required' });
         }
 
         const user = await User.findOne({ email });
-        if (!user) {
+
+        // Logic for failed attempt (to be used below)
+        const handleFailedAttempt = async (targetUser) => {
+            // Log failure
+            console.warn(`[AUTH] Failed login attempt for ${email} from IP ${ip}`);
+
+            if (targetUser) {
+                targetUser.failedLoginAttempts += 1;
+                const remainingAttempts = Math.max(0, 5 - targetUser.failedLoginAttempts);
+                
+                if (targetUser.failedLoginAttempts >= 5) {
+                    targetUser.lockUntil = new Date(Date.now() + 15 * 60 * 1000); // Lock for 15 mins
+                    console.warn(`[AUTH] Account locked: ${email} for 15 minutes`);
+                    await targetUser.save();
+                    
+                    // Anti-bot delay
+                    await new Promise(resolve => setTimeout(resolve, 1000));
+                    return res.status(403).json({ message: 'Invalid password. Account temporarily locked for 15 minutes.' });
+                }
+                
+                await targetUser.save();
+                
+                // Anti-bot delay
+                await new Promise(resolve => setTimeout(resolve, 1000));
+                return res.status(401).json({ message: `Invalid email or password. ${remainingAttempts} attempts remaining.` });
+            }
+
+            // Anti-bot delay (for non-existent users)
+            await new Promise(resolve => setTimeout(resolve, 1000));
             return res.status(401).json({ message: 'Invalid email or password' });
+        };
+
+        if (!user) {
+            return await handleFailedAttempt(null);
+        }
+
+        // STEP 1: Check if account is locked
+        if (user.lockUntil && user.lockUntil > Date.now()) {
+            const remainingMs = user.lockUntil - Date.now();
+            const minutes = Math.floor(remainingMs / 60000);
+            const seconds = Math.floor((remainingMs % 60000) / 1000);
+            return res.status(403).json({ 
+                message: `Account temporarily locked. Try again in ${minutes}m ${seconds}s.` 
+            });
         }
 
         const isMatch = await bcrypt.compare(password, user.password);
         if (!isMatch) {
-            return res.status(401).json({ message: 'Invalid email or password' });
+            return await handleFailedAttempt(user);
         }
+
+        // STEP 4: Success - Reset lock status
+        user.failedLoginAttempts = 0;
+        user.lockUntil = null;
+        await user.save();
 
         // Check 2FA Status
         if (!user.twoFactorSetupCompleted) {

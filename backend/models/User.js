@@ -52,6 +52,14 @@ const userSchema = new mongoose.Schema({
         type: Number,
         default: 500 * 1024 * 1024, // 500MB
     },
+    failedLoginAttempts: {
+        type: Number,
+        default: 0,
+    },
+    lockUntil: {
+        type: Date,
+        default: null,
+    },
 }, { timestamps: true });
 
 module.exports = mongoose.model('User', userSchema);
