@@ -18,6 +18,7 @@ import {
   Presentation, FileCode, Cloud, Menu, User, Bell
 } from 'lucide-react'
 import { initiateSocketConnection, disconnectSocket, joinRoom, leaveRoom } from '../api/socket'
+import { API_BASE_URL } from '../config/env'
 
 const DashboardView = () => {
   const navigate = useNavigate()
@@ -397,7 +398,7 @@ const DashboardView = () => {
 
         try {
             const token = localStorage.getItem('cdn_token')
-            const response = await fetch(`http://localhost:5000/api/convert/${asset._id}`, {
+            const response = await fetch(`${API_BASE_URL}/convert/${asset._id}`, {
                 headers: { 'Authorization': `Bearer ${token}` }
             })
 

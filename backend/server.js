@@ -22,10 +22,14 @@ const convertRoutes = require('./routes/convert');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+const CLIENT_ORIGINS = (process.env.CLIENT_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,https://cdn.tarcin.com')
+    .split(',')
+    .map(origin => origin.trim())
+    .filter(Boolean);
 
 // Middleware
 app.use(cors({
-    origin: ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:5174', 'https://cdn.tarcin.com'],
+    origin: CLIENT_ORIGINS,
     credentials: true,
 }));
 app.use(express.json({ limit: '50mb' }));
@@ -36,7 +40,7 @@ const server = http.createServer(app);
 // Socket.io initialization with Authentication
 const io = new Server(server, {
     cors: {
-        origin: ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:5174', 'https://cdn.tarcin.com'],
+        origin: CLIENT_ORIGINS,
         credentials: true
     }
 });
