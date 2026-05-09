@@ -1,6 +1,12 @@
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
+const User = require('../models/User');
 
-const authMiddleware = (req, res, next) => {
+function hashApiToken(token) {
+    return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+const authMiddleware = async (req, res, next) => {
     try {
         const authHeader = req.headers.authorization;
         if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -8,6 +14,39 @@ const authMiddleware = (req, res, next) => {
         }
 
         const token = authHeader.split(' ')[1];
+
+        if (token.startsWith('tcdn_')) {
+            const tokenHash = hashApiToken(token);
+            const user = await User.findOne({
+                apiTokens: {
+                    $elemMatch: {
+                        tokenHash,
+                        revokedAt: null,
+                    },
+                },
+            });
+
+            if (!user) {
+                return res.status(401).json({ message: 'Invalid or expired token' });
+            }
+
+            const apiToken = user.apiTokens.find(item => item.tokenHash === tokenHash && !item.revokedAt);
+            if (apiToken) {
+                apiToken.lastUsedAt = new Date();
+                await user.save();
+            }
+
+            req.user = {
+                userId: user.userId,
+                _id: user._id,
+                username: user.username,
+                role: user.role || 'user',
+                authType: 'api-token',
+            };
+
+            return next();
+        }
+
         const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
         // Expose userId, _id, username, and role on req.user
@@ -16,6 +55,7 @@ const authMiddleware = (req, res, next) => {
             _id: decoded._id,
             username: decoded.username,
             role: decoded.role || 'user',
+            authType: 'jwt',
         };
 
         next();

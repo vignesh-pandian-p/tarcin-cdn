@@ -29,6 +29,65 @@ const userSchema = new mongoose.Schema({
         enum: ['admin', 'user'],
         default: 'user',
     },
+    twoFactorEnabled: {
+        type: Boolean,
+        default: true,
+    },
+    twoFactorSecret: {
+        type: String,
+    },
+    twoFactorSetupCompleted: {
+        type: Boolean,
+        default: false,
+    },
+    twoFactorTempSecret: {
+        type: String,
+    },
+    usedBytes: {
+        type: Number,
+        default: 0,
+        min: 0,
+    },
+    quotaBytes: {
+        type: Number,
+        default: 500 * 1024 * 1024, // 500MB
+    },
+    failedLoginAttempts: {
+        type: Number,
+        default: 0,
+    },
+    lockUntil: {
+        type: Date,
+        default: null,
+    },
+    apiTokens: [{
+        name: {
+            type: String,
+            required: true,
+            trim: true,
+        },
+        tokenHash: {
+            type: String,
+            required: true,
+            index: true,
+        },
+        tokenPrefix: {
+            type: String,
+            required: true,
+        },
+        createdAt: {
+            type: Date,
+            default: Date.now,
+        },
+        lastUsedAt: {
+            type: Date,
+            default: null,
+        },
+        revokedAt: {
+            type: Date,
+            default: null,
+        },
+    }],
 }, { timestamps: true });
 
 module.exports = mongoose.model('User', userSchema);
