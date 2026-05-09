@@ -60,6 +60,34 @@ const userSchema = new mongoose.Schema({
         type: Date,
         default: null,
     },
+    apiTokens: [{
+        name: {
+            type: String,
+            required: true,
+            trim: true,
+        },
+        tokenHash: {
+            type: String,
+            required: true,
+            index: true,
+        },
+        tokenPrefix: {
+            type: String,
+            required: true,
+        },
+        createdAt: {
+            type: Date,
+            default: Date.now,
+        },
+        lastUsedAt: {
+            type: Date,
+            default: null,
+        },
+        revokedAt: {
+            type: Date,
+            default: null,
+        },
+    }],
 }, { timestamps: true });
 
 module.exports = mongoose.model('User', userSchema);

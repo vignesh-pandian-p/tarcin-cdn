@@ -1,7 +1,7 @@
 const mongoose = require('mongoose');
 const path = require('path');
 const fs = require('fs');
-require('dotenv').config();
+require('../config/env').loadEnv();
 
 const User = require('../models/User');
 const Asset = require('../models/Asset');

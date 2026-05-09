@@ -22,12 +22,12 @@ export const useExplorerStore = create((set, get) => ({
     // Build breadcrumb from folder chain
     navigateTo: async (folderId, folderName) => {
         const { breadcrumb } = get()
+        let newBreadcrumb = []
         if (!folderId) {
             set({ currentFolderId: null, breadcrumb: [] })
             localStorage.removeItem('tarcin_current_folder')
             localStorage.removeItem('tarcin_breadcrumb')
         } else {
-            let newBreadcrumb = []
             const idx = breadcrumb.findIndex(b => b._id === folderId)
             if (idx !== -1) {
                 newBreadcrumb = breadcrumb.slice(0, idx + 1)
@@ -42,6 +42,38 @@ export const useExplorerStore = create((set, get) => ({
             localStorage.setItem('tarcin_breadcrumb', JSON.stringify(newBreadcrumb))
         }
         await get().fetchContents()
+        return newBreadcrumb
+    },
+
+    resolvePath: async (segments) => {
+        const cleanSegments = segments.map(s => s.trim()).filter(Boolean)
+        if (cleanSegments.length === 0) {
+            set({ currentFolderId: null, breadcrumb: [] })
+            localStorage.removeItem('tarcin_current_folder')
+            localStorage.removeItem('tarcin_breadcrumb')
+            await get().fetchContents()
+            return []
+        }
+
+        const wId = useWorkspaceStore.getState().currentWorkspace?._id || 'null'
+        let parentId = null
+        const breadcrumb = []
+
+        for (const segment of cleanSegments) {
+            const { data } = await api.get('/folders', { params: { parentId: parentId || 'null', workspaceId: wId } })
+            const folder = data.folders.find(f => f.name === segment)
+            if (!folder) {
+                throw new Error(`Folder not found: ${segment}`)
+            }
+            breadcrumb.push({ _id: folder._id, name: folder.name })
+            parentId = folder._id
+        }
+
+        set({ currentFolderId: parentId, breadcrumb })
+        localStorage.setItem('tarcin_current_folder', parentId)
+        localStorage.setItem('tarcin_breadcrumb', JSON.stringify(breadcrumb))
+        await get().fetchContents()
+        return breadcrumb
     },
 
     fetchContents: async () => {

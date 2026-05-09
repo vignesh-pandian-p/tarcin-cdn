@@ -71,7 +71,7 @@ const LoginView = () => {
           {/* Logo */}
           <div className="login-brand">
             <img src="/tarcin-cdn-logo.svg" alt="Tarcin" className="login-brand-img" />
-            <span className="login-brand-name">TarcinCDN</span>
+            <span className="login-brand-name">TarcinCDN2</span>
           </div>
 
           {/* Hero text */}
@@ -84,7 +84,7 @@ const LoginView = () => {
               <span className="login-hero-accent">Future of Tech</span>
             </h2>
             <p className="login-hero-desc">
-              TarcinCDN is the internal media infrastructure of
+              TarcinCDN2 is the internal media infrastructure of
               <strong>Tarcin Robotic</strong> — a pioneering deep-tech startup
               shaping the future of Robotics, IoT, AI, and EduTech worldwide.
             </p>
@@ -207,7 +207,7 @@ const LoginView = () => {
             </a>
           </div>
           <p className="login-footer-copy">
-            © {new Date().getFullYear()} Tarcin Robotic LLP · TarcinCDN v2
+            © {new Date().getFullYear()} Tarcin Robotic LLP · TarcinCDN v3
           </p>
         </div>
       </div>

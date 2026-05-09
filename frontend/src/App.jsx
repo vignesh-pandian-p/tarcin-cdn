@@ -27,7 +27,7 @@ function App() {
 
                 {/* Auth-required routes */}
                 <Route element={<ProtectedRoute requiresAuth />}>
-                    <Route path="/dashboard" element={<DashboardView />} />
+                    <Route path="/dashboard/*" element={<DashboardView />} />
                     <Route path="/trash" element={<TrashView />} />
                     
                     {/* Admin-only route */}

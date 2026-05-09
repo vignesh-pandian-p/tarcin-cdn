@@ -4,11 +4,13 @@ import { useExplorerStore } from '../stores/useExplorerStore'
 import { useAuthStore } from '../stores/useAuthStore'
 import { Briefcase, Plus, Check, Users, Settings, Loader2 } from 'lucide-react'
 import toast from 'react-hot-toast'
+import { useNavigate } from 'react-router-dom'
 
 export default function WorkspaceSwitcher({ onOpenSettings }) {
     const workspaceStore = useWorkspaceStore()
     const explorerStore = useExplorerStore()
     const authStore = useAuthStore()
+    const navigate = useNavigate()
 
     const [showCreate, setShowCreate] = useState(false)
     const [newWsName, setNewWsName] = useState('')
@@ -20,6 +22,7 @@ export default function WorkspaceSwitcher({ onOpenSettings }) {
     const handleSelect = async (workspace) => {
         workspaceStore.setCurrentWorkspace(workspace)
         await explorerStore.navigateTo(null, null) 
+        navigate('/dashboard')
     }
 
     const handleCreate = async () => {

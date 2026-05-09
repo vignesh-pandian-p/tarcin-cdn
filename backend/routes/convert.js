@@ -2,10 +2,10 @@ const express = require('express');
 const path = require('path');
 const fs = require('fs');
 const AdmZip = require('adm-zip');
-const XLSX = require('xlsx');
 const authMiddleware = require('../middleware/auth');
 const Asset = require('../models/Asset');
 const Workspace = require('../models/Workspace');
+const { escapeHtml, spreadsheetFileToHtmlSections } = require('../utils/spreadsheetHtml');
 
 // ── Ensure LibreOffice's program dir is in PATH so libreoffice-convert finds soffice ──
 const libreOfficeBin = process.env.LIBREOFFICE_PATH
@@ -35,7 +35,7 @@ async function canAccess(asset, userId) {
  *
  * Converts a file to a browser-friendly format:
  *   .docx / .doc / .pptx / .ppt  →  PDF  (via libreoffice-convert)
- *   .xlsx / .xls / .csv          →  HTML (via xlsx library)
+ *   .xlsx / .csv                 →  HTML (via exceljs)
  *   .zip                         →  JSON file list (via adm-zip)
  */
 router.get('/:assetId', authMiddleware, async (req, res) => {
@@ -87,7 +87,7 @@ router.get('/:assetId', authMiddleware, async (req, res) => {
         }
 
         // ──────────────────────────────────────────────
-        // 2. XLSX / XLS / CSV  →  Styled HTML
+        // 2. XLSX / CSV  →  Styled HTML
         // ──────────────────────────────────────────────
         const isSpreadsheet = [
             'application/vnd.ms-excel',
@@ -97,19 +97,17 @@ router.get('/:assetId', authMiddleware, async (req, res) => {
 
         if (isSpreadsheet) {
             try {
-                const workbook = XLSX.readFile(filePath);
-                const sheetNames = workbook.SheetNames;
+                const sheets = await spreadsheetFileToHtmlSections(filePath);
 
                 // Build tab buttons + sheet content
                 let tabButtons = '';
                 let sheetSections = '';
 
-                sheetNames.forEach((name, idx) => {
-                    const tableHtml = XLSX.utils.sheet_to_html(workbook.Sheets[name], { id: `sheet-table-${idx}` });
-                    tabButtons += `<button class="tab-btn ${idx === 0 ? 'active' : ''}" onclick="showSheet(${idx})">${name}</button>`;
+                sheets.forEach((sheet, idx) => {
+                    tabButtons += `<button class="tab-btn ${idx === 0 ? 'active' : ''}" onclick="showSheet(${idx})">${escapeHtml(sheet.name)}</button>`;
                     sheetSections += `
                         <div class="sheet-section" id="sheet-${idx}" style="display:${idx === 0 ? 'block' : 'none'}">
-                            ${tableHtml}
+                            ${sheet.tableHtml}
                         </div>`;
                 });
 
@@ -117,7 +115,7 @@ router.get('/:assetId', authMiddleware, async (req, res) => {
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>${asset.originalName}</title>
+  <title>${escapeHtml(asset.originalName)}</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; font-size: 13px; background: #fff; color: #202124; }
@@ -141,7 +139,7 @@ router.get('/:assetId', authMiddleware, async (req, res) => {
 </head>
 <body>
   <div class="toolbar">
-    <span class="filename">${asset.originalName}</span>
+    <span class="filename">${escapeHtml(asset.originalName)}</span>
     ${tabButtons}
   </div>
   <div class="content">
@@ -165,7 +163,7 @@ router.get('/:assetId', authMiddleware, async (req, res) => {
                 res.set('Cache-Control', 'no-cache');
                 return res.send(fullHtml);
             } catch (err) {
-                console.error('[convert] XLSX error:', err.message);
+                console.error('[convert] Spreadsheet error:', err.message);
                 return res.status(500).json({ message: 'Spreadsheet conversion failed', detail: err.message });
             }
         }

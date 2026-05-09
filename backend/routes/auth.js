@@ -1,6 +1,7 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
 const { v4: uuidv4 } = require('uuid');
 const fs = require('fs');
 const path = require('path');
@@ -12,6 +13,21 @@ const { encrypt, decrypt } = require('../utils/cryptoUtils');
 const loginLimiter = require('../middleware/loginLimiter');
 
 const router = express.Router();
+
+function hashApiToken(token) {
+    return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+function serializeApiToken(token) {
+    return {
+        _id: token._id,
+        name: token.name,
+        tokenPrefix: token.tokenPrefix,
+        createdAt: token.createdAt,
+        lastUsedAt: token.lastUsedAt,
+        revokedAt: token.revokedAt,
+    };
+}
 
 // POST /api/auth/register — DISABLED (admin-only user creation)
 router.post('/register', (req, res) => {
@@ -39,6 +55,74 @@ router.get('/me', authMiddleware, async (req, res) => {
         });
     } catch (err) {
         console.error('Fetch me error:', err);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
+// GET /api/auth/api-tokens — List current user's API tokens
+router.get('/api-tokens', authMiddleware, async (req, res) => {
+    try {
+        const user = await User.findOne({ userId: req.user.userId });
+        if (!user) return res.status(404).json({ message: 'User not found' });
+
+        const tokens = (user.apiTokens || [])
+            .filter(token => !token.revokedAt)
+            .sort((a, b) => b.createdAt - a.createdAt)
+            .map(serializeApiToken);
+
+        res.json({ tokens });
+    } catch (err) {
+        console.error('List API tokens error:', err);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
+// POST /api/auth/api-tokens — Create API token. Raw token is shown once.
+router.post('/api-tokens', authMiddleware, async (req, res) => {
+    try {
+        const user = await User.findOne({ userId: req.user.userId });
+        if (!user) return res.status(404).json({ message: 'User not found' });
+
+        const name = (req.body.name || 'CLI token').trim().slice(0, 80);
+        const rawToken = `tcdn_${crypto.randomBytes(32).toString('hex')}`;
+        const tokenPrefix = `${rawToken.slice(0, 12)}...`;
+        const tokenHash = hashApiToken(rawToken);
+
+        user.apiTokens.push({
+            name,
+            tokenHash,
+            tokenPrefix,
+        });
+        await user.save();
+
+        const createdToken = user.apiTokens[user.apiTokens.length - 1];
+        res.status(201).json({
+            token: rawToken,
+            apiToken: serializeApiToken(createdToken),
+        });
+    } catch (err) {
+        console.error('Create API token error:', err);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
+// DELETE /api/auth/api-tokens/:tokenId — Revoke API token
+router.delete('/api-tokens/:tokenId', authMiddleware, async (req, res) => {
+    try {
+        const user = await User.findOne({ userId: req.user.userId });
+        if (!user) return res.status(404).json({ message: 'User not found' });
+
+        const token = user.apiTokens.id(req.params.tokenId);
+        if (!token || token.revokedAt) {
+            return res.status(404).json({ message: 'API token not found' });
+        }
+
+        token.revokedAt = new Date();
+        await user.save();
+
+        res.json({ message: 'API token revoked' });
+    } catch (err) {
+        console.error('Revoke API token error:', err);
         res.status(500).json({ message: 'Server error' });
     }
 });

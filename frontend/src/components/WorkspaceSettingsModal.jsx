@@ -8,12 +8,14 @@ import {
     Loader2, AlertCircle, Pencil, LogOut, Check
 } from 'lucide-react'
 import toast from 'react-hot-toast'
+import { useNavigate } from 'react-router-dom'
 
 export default function WorkspaceSettingsModal({ onClose }) {
     const workspaceStore = useWorkspaceStore()
     const explorerStore = useExplorerStore()
     const authStore = useAuthStore()
     const { ask } = useConfirmStore()
+    const navigate = useNavigate()
     const workspace = workspaceStore.currentWorkspace
 
     // Tab
@@ -116,6 +118,7 @@ export default function WorkspaceSettingsModal({ onClose }) {
         try {
             await workspaceStore.leaveWorkspace(workspace._id)
             await explorerStore.navigateTo(null, null)
+            navigate('/dashboard')
             toast.success('You have left the workspace')
             onClose()
         } catch (err) {
@@ -139,6 +142,7 @@ export default function WorkspaceSettingsModal({ onClose }) {
         try {
             await workspaceStore.deleteWorkspace(workspace._id)
             await explorerStore.navigateTo(null, null)
+            navigate('/dashboard')
             toast.success('Workspace deleted')
             onClose()
         } catch (err) {

@@ -1,4 +1,4 @@
-require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
+require('../config/env').loadEnv();
 const mongoose = require('mongoose');
 const User = require('../models/User');
 const Asset = require('../models/Asset');

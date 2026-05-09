@@ -1,16 +1,16 @@
-require('dotenv').config(); // Trigger restart
+require('./config/env').loadEnv();
 const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
 const path = require('path');
 const fs = require('fs');
-const XLSX = require('xlsx');
 const AdmZip = require('adm-zip');
 const libre = require('libreoffice-convert');
 const { promisify } = require('util');
 const libreConvert = promisify(libre.convert);
 const http = require('http');
 const { Server } = require('socket.io');
+const { escapeHtml, spreadsheetFileToHtmlSections } = require('./utils/spreadsheetHtml');
 
 const authRoutes = require('./routes/auth');
 const imageRoutes = require('./routes/images');
@@ -19,6 +19,8 @@ const adminRoutes = require('./routes/admin');
 const trashRoutes = require('./routes/trash');
 const workspaceRoutes = require('./routes/workspaces');
 const convertRoutes = require('./routes/convert');
+const pathUploadRoutes = require('./routes/pathUpload');
+const pathOperationRoutes = require('./routes/pathOperations');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -236,15 +238,13 @@ app.get('/cdn-info/:userId/:filename', async (req, res) => {
         themeColor = '#1a73e8';
         typeLabel = 'Spreadsheet View';
         try {
-            const workbook = XLSX.readFile(filePath);
-            const sheet = workbook.Sheets[workbook.SheetNames[0]];
-            const htmlTable = XLSX.utils.sheet_to_html(sheet);
+            const [sheet] = await spreadsheetFileToHtmlSections(filePath);
             richContent = `
                 <div class="csv-viewer">
                     <div class="z-title">
-                        ${ICONS.excel} Spreadsheet: ${originalName}
+                        ${ICONS.excel} Spreadsheet: ${escapeHtml(originalName)}
                     </div>
-                    <div class="z-table-wrap">${htmlTable}</div>
+                    <div class="z-table-wrap">${sheet?.tableHtml || '<table><tbody></tbody></table>'}</div>
                 </div>`;
         } catch (e) {
             richContent = `<div class="error-msg">Problem parsing spreadsheet data.</div>`;
@@ -432,6 +432,8 @@ app.use('/api/admin', adminRoutes);
 app.use('/api/trash', trashRoutes);
 app.use('/api/workspaces', workspaceRoutes);
 app.use('/api/convert', convertRoutes);
+app.use('/api/upload-by-path', pathUploadRoutes);
+app.use('/api/by-path', pathOperationRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => {

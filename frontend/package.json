@@ -4,12 +4,14 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview"
+    "dev": "cross-env NODE_ENV=local vite --mode local",
+    "build": "cross-env NODE_ENV=production vite build --mode production",
+    "preview": "cross-env NODE_ENV=production vite preview --mode production"
   },
   "dependencies": {
     "axios": "^1.13.6",
+    "cross-env": "^10.1.0",
+    "dotenv": "^17.4.2",
     "lucide-react": "^0.577.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

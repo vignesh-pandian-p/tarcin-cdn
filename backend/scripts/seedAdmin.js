@@ -3,7 +3,7 @@
  * Usage: npm run seed
  * Only creates the admin if no admin account exists yet.
  */
-require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
+require('../config/env').loadEnv();
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
 const { v4: uuidv4 } = require('uuid');

@@ -1,10 +1,14 @@
 frontend/node_modules
 frontend/dist
 frontend/.env
+# frontend/.env.local
+# frontend/.env.production
 
 backend/node_modules
 backend/uploads
 backend/.env
+# backend/.env.local
+# backend/.env.production
 
 .DS_Store
 .codex

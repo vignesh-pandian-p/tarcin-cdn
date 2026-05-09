@@ -10,7 +10,7 @@
  *   node scripts/resetDb.js --email admin@cdn.local --password MyPass123 --username admin
  */
 
-require('dotenv').config()
+require('../config/env').loadEnv()
 const mongoose = require('mongoose')
 const bcrypt = require('bcryptjs')
 const fs = require('fs')

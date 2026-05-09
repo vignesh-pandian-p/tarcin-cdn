@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useAuthStore } from '../stores/useAuthStore'
 import { useExplorerStore } from '../stores/useExplorerStore'
 import { useWorkspaceStore } from '../stores/useWorkspaceStore'
@@ -8,6 +8,7 @@ import { useConfirmStore } from '../stores/useConfirmStore'
 import WorkspaceSwitcher from '../components/WorkspaceSwitcher'
 import WorkspaceSettingsModal from '../components/WorkspaceSettingsModal'
 import toast from 'react-hot-toast'
+import api from '../api/axios'
 import FolderIcon from '../components/FolderIcon.jsx'
 import FileIcon from '../components/FileIcon.jsx'
 import {
@@ -15,13 +16,14 @@ import {
   Database, ChevronRight, Upload, LayoutGrid, LayoutDashboard, Grid2x2, Grid3x3, AlignLeft,
   Table2, Loader2, AlertCircle, Pencil, Trash2, ExternalLink, Link2, Check,
   ArrowUpDown, ArrowUp, ArrowDown, Eye, Shield, Film, FileText, Download, X,
-  Presentation, FileCode, Cloud, Menu, User, Bell
+  Presentation, FileCode, Cloud, Menu, User, Bell, KeyRound, Copy
 } from 'lucide-react'
 import { initiateSocketConnection, disconnectSocket, joinRoom, leaveRoom } from '../api/socket'
 import { API_BASE_URL } from '../config/env'
 
 const DashboardView = () => {
   const navigate = useNavigate()
+  const location = useLocation()
   const authStore = useAuthStore()
   const explorerStore = useExplorerStore()
   const workspaceStore = useWorkspaceStore()
@@ -34,6 +36,13 @@ const DashboardView = () => {
   const isAdminOrOwner = currentWorkspace && (myRole === 'Admin' || myRole === 'Owner')
 
   const [showWorkspaceSettings, setShowWorkspaceSettings] = useState(false)
+  const [showApiTokens, setShowApiTokens] = useState(false)
+  const [apiTokens, setApiTokens] = useState([])
+  const [apiTokenName, setApiTokenName] = useState('CLI token')
+  const [apiCommandFileName, setApiCommandFileName] = useState('file.png')
+  const [newApiToken, setNewApiToken] = useState('')
+  const [apiTokenLoading, setApiTokenLoading] = useState(false)
+  const [apiTokenError, setApiTokenError] = useState('')
 
   // View mode: 'very-big' | 'extra-large' | 'medium' | 'small' | 'tiles' | 'list' | 'details'
   const [viewMode, setViewMode] = useState('medium')
@@ -147,6 +156,22 @@ const DashboardView = () => {
     return new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
   }
 
+  const buildDashboardPath = (breadcrumb = []) => {
+    const suffix = breadcrumb.map(crumb => encodeURIComponent(crumb.name)).join('/')
+    return suffix ? `/dashboard/${suffix}` : '/dashboard'
+  }
+
+  const getDashboardPathSegments = () => {
+    const rawPath = location.pathname.replace(/^\/dashboard\/?/, '')
+    if (!rawPath) return []
+    return rawPath.split('/').filter(Boolean).map(part => decodeURIComponent(part))
+  }
+
+  const navigateToFolder = async (folderId, folderName) => {
+    const nextBreadcrumb = await explorerStore.navigateTo(folderId, folderName)
+    navigate(buildDashboardPath(nextBreadcrumb), { replace: false })
+  }
+
 
   const closeModals = () => {
     setModal({
@@ -160,7 +185,7 @@ const DashboardView = () => {
 
   const handleSelectPersonal = async () => {
     workspaceStore.setCurrentWorkspace(null)
-    await explorerStore.navigateTo(null, null)
+    await navigateToFolder(null, null)
   }
 
   const triggerUpload = () => fileInputRef.current?.click()
@@ -221,6 +246,14 @@ const DashboardView = () => {
     setModal(prev => ({ ...prev, loading: true, error: '' }))
     try {
       await explorerStore.renameFolder(modal.targetItem._id, modal.folderName)
+      if (explorerStore.currentFolderId === modal.targetItem._id) {
+        const nextBreadcrumb = explorerStore.breadcrumb.map(crumb =>
+          crumb._id === modal.targetItem._id ? { ...crumb, name: modal.folderName.trim() } : crumb
+        )
+        useExplorerStore.setState({ breadcrumb: nextBreadcrumb })
+        localStorage.setItem('tarcin_breadcrumb', JSON.stringify(nextBreadcrumb))
+        navigate(buildDashboardPath(nextBreadcrumb), { replace: true })
+      }
       toast.success("Folder renamed")
       closeModals()
     } catch (err) {
@@ -294,9 +327,8 @@ const DashboardView = () => {
     // Logic removed - superseded by useConfirmStore
   }
 
-  // Returns the shareable URL for an asset:
-  // All formats now route through /cdn-info/ to ensure a "Download" button is visible
-  const getShareUrl = (asset, isEmbed = false) => {
+  // Raw CDN URLs are best for use in external projects. Preview URLs are only for the in-app viewer.
+  const getPreviewUrl = (asset, isEmbed = false) => {
     if (!asset || !asset.cdnUrl) return asset?.cdnUrl
     
     // Extract userId + filename from the cdnUrl path
@@ -311,11 +343,82 @@ const DashboardView = () => {
   }
 
   const copyUrl = (asset, id) => {
-    const url = getShareUrl(asset)
+    const url = asset?.cdnUrl
     navigator.clipboard.writeText(url).then(() => {
       setCopiedId(id)
       setTimeout(() => setCopiedId(null), 2500)
     })
+  }
+
+  const currentCurlPath = useMemo(() => {
+    return explorerStore.breadcrumb.map(crumb => encodeURIComponent(crumb.name)).join('/') || 'path/to/folder'
+  }, [explorerStore.breadcrumb])
+
+  const curlExamples = useMemo(() => {
+    const base = API_BASE_URL.replace(/\/api$/, '')
+    const token = newApiToken || 'YOUR_API_TOKEN'
+    const workspaceQuery = currentWorkspace?._id ? `?workspaceId=${currentWorkspace._id}` : ''
+    const workspaceForm = currentWorkspace?._id ? ` \\\n  -F "workspaceId=${currentWorkspace._id}"` : ''
+    const encodedFileName = encodeURIComponent(apiCommandFileName.trim() || 'file.png')
+    const filePath = `${currentCurlPath}/${encodedFileName}`
+
+    return {
+      upload: `curl -X POST "${base}/api/upload-by-path/${currentCurlPath}" \\\n  -H "Authorization: Bearer ${token}" \\\n  -F "asset=@/path/to/${encodedFileName}"${workspaceForm}`,
+      list: `curl "${base}/api/by-path/folders/${currentCurlPath}${workspaceQuery}" \\\n  -H "Authorization: Bearer ${token}"`,
+      view: `curl "${base}/api/by-path/assets/${filePath}${workspaceQuery}" \\\n  -H "Authorization: Bearer ${token}"`,
+      rename: `curl -X PATCH "${base}/api/by-path/assets/${filePath}${workspaceQuery}" \\\n  -H "Authorization: Bearer ${token}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"originalName":"new-name.png"}'`,
+      delete: `curl -X DELETE "${base}/api/by-path/assets/${filePath}${workspaceQuery}" \\\n  -H "Authorization: Bearer ${token}"`,
+    }
+  }, [apiCommandFileName, currentCurlPath, currentWorkspace?._id, newApiToken])
+
+  const fetchApiTokens = async () => {
+    setApiTokenLoading(true)
+    setApiTokenError('')
+    try {
+      const { data } = await api.get('/auth/api-tokens')
+      setApiTokens(data.tokens || [])
+    } catch (err) {
+      setApiTokenError(err.response?.data?.message || 'Failed to load API tokens')
+    } finally {
+      setApiTokenLoading(false)
+    }
+  }
+
+  const openApiTokens = async () => {
+    setShowApiTokens(true)
+    setNewApiToken('')
+    await fetchApiTokens()
+  }
+
+  const generateApiToken = async () => {
+    setApiTokenLoading(true)
+    setApiTokenError('')
+    try {
+      const { data } = await api.post('/auth/api-tokens', { name: apiTokenName })
+      setNewApiToken(data.token)
+      setApiTokens(prev => [data.apiToken, ...prev])
+      toast.success('API token generated')
+    } catch (err) {
+      const msg = err.response?.data?.message || 'Failed to generate API token'
+      setApiTokenError(msg)
+      toast.error(msg)
+    } finally {
+      setApiTokenLoading(false)
+    }
+  }
+
+  const revokeApiToken = async (tokenId) => {
+    try {
+      await api.delete(`/auth/api-tokens/${tokenId}`)
+      setApiTokens(prev => prev.filter(token => token._id !== tokenId))
+      toast.success('API token revoked')
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to revoke token')
+    }
+  }
+
+  const copyText = (text, message = 'Copied') => {
+    navigator.clipboard.writeText(text).then(() => toast.success(message))
   }
 
   const getDownloadUrl = (asset) => {
@@ -358,7 +461,7 @@ const DashboardView = () => {
 
     // Office Documents — Preview using cdn-info (share page) style
     if (isConvertible) {
-        setModal(prev => ({ ...prev, viewer: { isOpen: true, type: 'office', url: getShareUrl(asset, true), title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: asset.originalName?.split('.').pop() } }))
+        setModal(prev => ({ ...prev, viewer: { isOpen: true, type: 'office', url: getPreviewUrl(asset, true), title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: asset.originalName?.split('.').pop() } }))
         return
     }
 
@@ -470,24 +573,47 @@ const DashboardView = () => {
       }
     }
 
-    // 2. Restore Folder/Breadcrumb
-    const savedFolderId = localStorage.getItem('tarcin_current_folder')
-    const savedBreadcrumb = localStorage.getItem('tarcin_breadcrumb')
-    if (savedFolderId && savedBreadcrumb) {
-      try {
-        const bc = JSON.parse(savedBreadcrumb)
-        explorerStore.setState({ currentFolderId: savedFolderId, breadcrumb: bc })
-      } catch (e) {
-        console.error("Failed to restore folder state", e)
+    const pathSegments = getDashboardPathSegments()
+    if (pathSegments.length > 0) {
+      explorerStore.resolvePath(pathSegments).catch((err) => {
+        console.error("Failed to resolve folder path", err)
+        toast.error('Folder path not found')
+        navigate('/dashboard', { replace: true })
+      })
+    } else {
+      // 2. Restore Folder/Breadcrumb
+      const savedFolderId = localStorage.getItem('tarcin_current_folder')
+      const savedBreadcrumb = localStorage.getItem('tarcin_breadcrumb')
+      if (savedFolderId && savedBreadcrumb) {
+        try {
+          const bc = JSON.parse(savedBreadcrumb)
+          explorerStore.setState({ currentFolderId: savedFolderId, breadcrumb: bc })
+          navigate(buildDashboardPath(bc), { replace: true })
+        } catch (e) {
+          console.error("Failed to restore folder state", e)
+        }
       }
+
+      // 3. Initial Fetch
+      explorerStore.fetchContents()
     }
 
-    // 3. Initial Fetch
-    explorerStore.fetchContents()
     explorerStore.fetchAllFolders()
     workspaceStore.fetchWorkspaces() // Fetch workspaces explicitly on mount
     authStore.fetchMe()
   }, [])
+
+  useEffect(() => {
+    const expectedPath = buildDashboardPath(explorerStore.breadcrumb)
+    if (location.pathname === expectedPath) return
+
+    const pathSegments = getDashboardPathSegments()
+    explorerStore.resolvePath(pathSegments).catch((err) => {
+      console.error("Failed to resolve folder path", err)
+      toast.error('Folder path not found')
+      navigate(buildDashboardPath(explorerStore.breadcrumb), { replace: true })
+    })
+  }, [location.pathname, currentWorkspace?._id])
 
   // 5. Socket Connection & Subscription
   useEffect(() => {
@@ -646,7 +772,7 @@ const DashboardView = () => {
             <Menu size={18} />
           </button>
           <div className="fm-logo">
-            <ImageIcon size={18} /> TarcinCDN
+            <ImageIcon size={18} /> TarcinCDN2
           </div>
         </div>
 
@@ -677,6 +803,9 @@ const DashboardView = () => {
               <Shield size={13} /> Admin Panel
             </button>
           )}
+          <button className="admin-panel-btn" onClick={openApiTokens}>
+            <KeyRound size={13} /> API Tokens
+          </button>
           <div className="fm-user">
             <div className="fm-avatar">{authStore.user?.username?.[0]?.toUpperCase()}</div>
             <span className="fm-username">{authStore.user?.username}</span>
@@ -788,7 +917,7 @@ const DashboardView = () => {
                 {explorerStore.allFolders.map(f => (
                   <button key={f._id}
                     className={`fm-tree-item indent ${explorerStore.currentFolderId === f._id ? 'active' : ''}`}
-                    onClick={() => explorerStore.navigateTo(f._id, f.name)}
+                    onClick={() => navigateToFolder(f._id, f.name)}
                   >
                     {explorerStore.currentFolderId === f._id ? <FolderOpen size={14} /> : <Folder size={14} />}
                     {f.name}
@@ -840,13 +969,13 @@ const DashboardView = () => {
           <div className="fm-addressbar">
             <nav className="fm-breadcrumb">
               <ChevronRight size={13} className="fm-crumb-sep" style={{ opacity: 0.3 }} />
-              <button className={`fm-crumb ${!explorerStore.currentFolderId ? 'active' : ''}`} onClick={() => explorerStore.navigateTo(null, null)}>
+              <button className={`fm-crumb ${!explorerStore.currentFolderId ? 'active' : ''}`} onClick={() => navigateToFolder(null, null)}>
                 <HardDrive size={12} /> Root
               </button>
               {explorerStore.breadcrumb.map((crumb, i) => (
                 <React.Fragment key={crumb._id}>
                   <ChevronRight size={13} className="fm-crumb-sep" />
-                  <button className={`fm-crumb ${i === explorerStore.breadcrumb.length - 1 ? 'active' : ''}`} onClick={() => explorerStore.navigateTo(crumb._id, crumb.name)}>
+                  <button className={`fm-crumb ${i === explorerStore.breadcrumb.length - 1 ? 'active' : ''}`} onClick={() => navigateToFolder(crumb._id, crumb.name)}>
                     {crumb.name}
                   </button>
                 </React.Fragment>
@@ -883,7 +1012,7 @@ const DashboardView = () => {
                     <div className={`fm-icons-grid fm-icons-grid--${viewMode}`}>
                     {/* Folders */}
                     {sortedFolders.map(folder => (
-                        <div key={folder._id} className="fm-icon-item fm-icon-folder" onDoubleClick={() => explorerStore.navigateTo(folder._id, folder.name)}>
+                        <div key={folder._id} className="fm-icon-item fm-icon-folder" onDoubleClick={() => navigateToFolder(folder._id, folder.name)}>
                         <FolderIcon size={folderIconSize} />
                         <span className="fm-icon-label" title={folder.name}>{folder.name}</span>
                         {!isViewer && (
@@ -940,7 +1069,7 @@ const DashboardView = () => {
                 {viewMode === 'list' && (
                     <div className="fm-listview">
                     {sortedFolders.map(folder => (
-                        <div key={folder._id} className="fm-listview-item fm-listview-folder" onDoubleClick={() => explorerStore.navigateTo(folder._id, folder.name)}>
+                        <div key={folder._id} className="fm-listview-item fm-listview-folder" onDoubleClick={() => navigateToFolder(folder._id, folder.name)}>
                         <FolderIcon size={20} />
                         <span className="fm-listview-name">{folder.name}</span>
                         <div className="fm-listview-actions">
@@ -1003,7 +1132,7 @@ const DashboardView = () => {
                         </thead>
                         <tbody>
                         {sortedFolders.map(folder => (
-                            <tr key={folder._id} className="fm-table-row" onDoubleClick={() => explorerStore.navigateTo(folder._id, folder.name)}>
+                            <tr key={folder._id} className="fm-table-row" onDoubleClick={() => navigateToFolder(folder._id, folder.name)}>
                             <td className="fm-name-cell">
                                 <FolderIcon size={18} />
                                 {folder.name}
@@ -1083,6 +1212,110 @@ const DashboardView = () => {
 
       {/* ===== Modals ===== */}
       {showWorkspaceSettings && <WorkspaceSettingsModal onClose={() => setShowWorkspaceSettings(false)} />}
+
+      {showApiTokens && (
+        <div className="fm-modal-overlay" onClick={() => setShowApiTokens(false)}>
+          <div
+            className="fm-modal"
+            style={{ width: '760px', maxWidth: '94vw', maxHeight: 'calc(100vh - 32px)', display: 'flex', flexDirection: 'column' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="fm-modal-titlebar" style={{ flexShrink: 0 }}><KeyRound size={16} /><h3>API Tokens</h3></div>
+            <div className="fm-modal-body" style={{ display: 'grid', gap: '14px', overflowY: 'auto', minHeight: 0 }}>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <input value={apiTokenName} onChange={(e) => setApiTokenName(e.target.value)} className="fm-modal-input" placeholder="Token name" />
+                <button className="fm-btn fm-btn-primary" onClick={generateApiToken} disabled={apiTokenLoading}>
+                  {apiTokenLoading && <Loader2 size={13} className="spin" />} Generate
+                </button>
+              </div>
+
+              {newApiToken && (
+                <div style={{ border: '1px solid #dbeafe', background: '#eff6ff', borderRadius: '8px', padding: '12px', display: 'grid', gap: '10px' }}>
+                  <div style={{ fontSize: '12px', fontWeight: 700, color: '#1d4ed8' }}>Copy this token now. It will not be shown again.</div>
+                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                    <input className="fm-modal-input" value={newApiToken} readOnly />
+                    <button className="fm-btn fm-btn-ghost" onClick={() => copyText(newApiToken, 'Token copied')}>
+                      <Copy size={13} /> Copy
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: 'grid', gap: '10px' }}>
+                <div>
+                  <div style={{ fontSize: '12px', fontWeight: 700, color: '#374151' }}>Curl helper for this folder</div>
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>
+                    Current UI folder: /dashboard/{currentCurlPath === 'path/to/folder' ? '' : currentCurlPath}
+                  </div>
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px', lineHeight: 1.45 }}>
+                    In delete/view/rename URLs, the first <b>/assets/</b> after <b>/api/by-path/</b> means "asset endpoint"; the next path is your folder name.
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                  <div>
+                    <div style={{ fontSize: '11px', fontWeight: 700, color: '#374151', marginBottom: '5px' }}>Folder path</div>
+                    <input className="fm-modal-input" value={currentCurlPath} readOnly />
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '11px', fontWeight: 700, color: '#374151', marginBottom: '5px' }}>File name for view / rename / delete</div>
+                    <input className="fm-modal-input" value={apiCommandFileName} onChange={(e) => setApiCommandFileName(e.target.value)} placeholder="v2.png" />
+                  </div>
+                </div>
+
+                {[
+                  ['Upload file', curlExamples.upload],
+                  ['List folder', curlExamples.list],
+                  ['View file info', curlExamples.view],
+                  ['Rename file', curlExamples.rename],
+                  ['Delete file', curlExamples.delete],
+                ].map(([label, command]) => (
+                  <div key={label} style={{ display: 'grid', gap: '6px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                      <span style={{ fontSize: '12px', fontWeight: 700, color: '#374151' }}>{label}</span>
+                      <button className="fm-btn fm-btn-ghost fm-btn-sm" onClick={() => copyText(command, `${label} curl copied`)}>
+                        <Copy size={13} /> Copy
+                      </button>
+                    </div>
+                    <pre style={{ margin: 0, padding: '12px', borderRadius: '8px', background: '#111827', color: '#f9fafb', overflowX: 'auto', fontSize: '12px', lineHeight: 1.5 }}>{command}</pre>
+                  </div>
+                ))}
+              </div>
+
+              <div style={{ display: 'grid', gap: '8px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 700, color: '#374151' }}>Active tokens</div>
+                {apiTokenError && <p className="fm-modal-error"><AlertCircle size={13} />{apiTokenError}</p>}
+                {apiTokenLoading && apiTokens.length === 0 ? (
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}><Loader2 size={13} className="spin" /> Loading tokens...</div>
+                ) : apiTokens.length === 0 ? (
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>No API tokens yet.</div>
+                ) : (
+                  <div className="fm-listview" style={{ maxHeight: '220px', overflowY: 'auto' }}>
+                    {apiTokens.map(token => (
+                      <div key={token._id} className="fm-listview-item">
+                        <KeyRound size={16} />
+                        <span className="fm-listview-name">
+                          {token.name}
+                          <span style={{ display: 'block', fontSize: '11px', color: 'var(--text-muted)' }}>
+                            {token.tokenPrefix} created {formatDate(token.createdAt)}
+                            {token.lastUsedAt ? `, last used ${formatDate(token.lastUsedAt)}` : ''}
+                          </span>
+                        </span>
+                        <button className="fm-icon-btn danger" onClick={() => revokeApiToken(token._id)} title="Revoke">
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="fm-modal-footer" style={{ flexShrink: 0 }}>
+              <button className="fm-btn fm-btn-primary" onClick={() => setShowApiTokens(false)}>Done</button>
+            </div>
+          </div>
+        </div>
+      )}
       
       {/* New Folder */}
       {modal.newFolder && (
