@@ -4,9 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "cross-env NODE_ENV=local vite --mode local",
-    "build": "cross-env NODE_ENV=production vite build --mode production",
-    "preview": "cross-env NODE_ENV=production vite preview --mode production"
+    "dev": "cross-env NODE_ENV=local vite --mode .env.local",
+    "build": "cross-env NODE_ENV=production vite build --mode .env.production",
+    "preview": "cross-env NODE_ENV=production vite preview --mode .env.production"
   },
   "dependencies": {
     "axios": "^1.13.6",
