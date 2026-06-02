@@ -21,8 +21,30 @@ export const useAuthStore = create((set, get) => ({
     isLoggedIn: !!getStorageItem('cdn_token'),
     isAdmin: getParsedUser()?.role === 'admin',
 
+    // isInitializing: true until the first client-side localStorage check completes.
+    // Route guards MUST wait for this to be false before deciding to redirect.
+    isInitializing: true,
+
     tempToken: null,
     pendingUser: null,
+
+    // Call once on mount (client-side only) to hydrate auth state from localStorage.
+    // Flips isInitializing to false when done so route guards can safely act.
+    initializeAuth: () => {
+        if (typeof window === 'undefined') return
+        const storedToken = localStorage.getItem('cdn_token')
+        const storedUser = (() => {
+            const s = localStorage.getItem('cdn_user')
+            try { return s ? JSON.parse(s) : null } catch { return null }
+        })()
+        set({
+            token: storedToken,
+            user: storedUser,
+            isLoggedIn: !!storedToken,
+            isAdmin: storedUser?.role === 'admin',
+            isInitializing: false,
+        })
+    },
 
     setAuth: (tokenValue, userData) => {
         

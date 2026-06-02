@@ -181,13 +181,28 @@ const DashboardView = () => {
   const pathname = usePathname()
   const searchParams = useSearchParams()
 
-  const authStore = useAuthStore(useShallow(state => ({ user: state.user, isAdmin: state.isAdmin, logout: state.logout, fetchMe: state.fetchMe })))
+  const authStore = useAuthStore(useShallow(state => ({ user: state.user, isAdmin: state.isAdmin, logout: state.logout, fetchMe: state.fetchMe, isLoggedIn: state.isLoggedIn, isInitializing: state.isInitializing, initializeAuth: state.initializeAuth })))
   const explorerStore = useExplorerStore(useShallow(state => ({ folders: state.folders, images: state.images, breadcrumb: state.breadcrumb, currentFolderId: state.currentFolderId, loading: state.loading, navigateTo: state.navigateTo, uploadImage: state.uploadImage, fetchContents: state.fetchContents, createFolder: state.createFolder, renameFolder: state.renameFolder, deleteFolder: state.deleteFolder, renameImage: state.renameImage, moveImage: state.moveImage, deleteImage: state.deleteImage, fetchAllFolders: state.fetchAllFolders, resolvePath: state.resolvePath, handleSocketEvent: state.handleSocketEvent, allFolders: state.allFolders })))
   const workspaceStore = useWorkspaceStore(useShallow(state => ({ workspaces: state.workspaces, currentWorkspace: state.currentWorkspace, setCurrentWorkspace: state.setCurrentWorkspace, fetchWorkspaces: state.fetchWorkspaces, handleSocketEvent: state.handleSocketEvent })))
   const ask = useConfirmStore(state => state.ask)
   const trashStore = useTrashStore(useShallow(state => ({ trashedFolders: state.trashedFolders, trashedImages: state.trashedImages, loading: state.loading, fetchTrash: state.fetchTrash, emptyTrash: state.emptyTrash, restoreItem: state.restoreItem, permanentDelete: state.permanentDelete })))
   const notificationStore = useNotificationStore(useShallow(state => ({ notifications: state.notifications, fetchNotifications: state.fetchNotifications, addNotification: state.addNotification })))
   const [showNotifications, setShowNotifications] = useState(false)
+
+  // ── Auth Initialization Guard ─────────────────────────────────────────────
+  // Step 1: On first client mount, read localStorage and flip isInitializing → false.
+  useEffect(() => {
+    authStore.initializeAuth()
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Step 2: Once initialization is done, redirect to /login only if not authenticated.
+  // This prevents the premature redirect that occurs during SSR/hydration.
+  useEffect(() => {
+    if (authStore.isInitializing) return
+    if (!authStore.isLoggedIn) {
+      router.replace('/login')
+    }
+  }, [authStore.isInitializing, authStore.isLoggedIn]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Drag & Drop ─────────────────────────────────────────────────────────────
 
@@ -670,6 +685,25 @@ const DashboardView = () => {
   // ─────────────────────────────────────────────────────────────────────────────
   // RENDER
   // ─────────────────────────────────────────────────────────────────────────────
+
+  // Block render while session is being restored from localStorage.
+  // This prevents a premature redirect to /login on page refresh.
+  if (authStore.isInitializing) {
+    return (
+      <div style={{
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        minHeight: '100vh', background: '#f0f5ff'
+      }}>
+        <div style={{
+          width: 36, height: 36, border: '3px solid #e2e8f0',
+          borderTopColor: '#2563eb', borderRadius: '50%',
+          animation: 'spin 0.75s linear infinite'
+        }} />
+        <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
+      </div>
+    )
+  }
+
   return (
     <>
       <div
