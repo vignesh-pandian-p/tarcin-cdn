@@ -1,0 +1,216 @@
+const express = require('express');
+const path = require('path');
+const AdmZip = require('adm-zip');
+const libre = require('libreoffice-convert');
+const { promisify } = require('util');
+const mongoose = require('mongoose');
+const libreConvert = promisify(libre.convert);
+const authMiddleware = require('../middleware/auth');
+const Asset = require('../models/Asset');
+const Workspace = require('../models/Workspace');
+const { escapeHtml, spreadsheetFileToHtmlSections } = require('../utils/spreadsheetHtml');
+
+// ── Ensure LibreOffice's program dir is in PATH so libreoffice-convert finds soffice ──
+const libreOfficeBin = process.env.LIBREOFFICE_PATH
+    ? path.dirname(process.env.LIBREOFFICE_PATH)      // extract dir from full exe path
+    : 'C:\\Program Files\\LibreOffice\\program';       // Windows default fallback
+
+if (!process.env.PATH.includes(libreOfficeBin)) {
+    process.env.PATH = libreOfficeBin + path.delimiter + process.env.PATH;
+    console.log('[convert] LibreOffice added to PATH:', libreOfficeBin);
+}
+
+const router = express.Router();
+const roleHierarchy = { 'Owner': 4, 'Admin': 3, 'Member': 2, 'Viewer': 1 };
+
+// Helper: check if user can access the asset
+async function canAccess(asset, userId) {
+    if (asset.workspaceId) {
+        const workspace = await Workspace.findById(asset.workspaceId);
+        const member = workspace?.members.find(m => m.userId === userId);
+        return !!(member && roleHierarchy[member.role] >= roleHierarchy['Viewer']);
+    }
+    return asset.userId === userId;
+}
+
+/**
+ * GET /api/convert/:assetId
+ *
+ * Converts a file to a browser-friendly format:
+ *   .docx / .doc / .pptx / .ppt  →  PDF  (via libreoffice-convert)
+ *   .xlsx / .csv                 →  HTML (via exceljs)
+ *   .zip                         →  JSON file list (via adm-zip)
+ */
+router.get('/:assetId', authMiddleware, async (req, res) => {
+    try {
+        const asset = await Asset.findById(req.params.assetId);
+        if (!asset) return res.status(404).json({ message: 'Asset not found' });
+        if (asset.isTrashed) return res.status(410).json({ message: 'Asset is in trash' });
+
+        const allowed = await canAccess(asset, req.user.userId);
+        if (!allowed) return res.status(403).json({ message: 'Forbidden' });
+
+        const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'assets' });
+        const files = await bucket.find({ filename: asset.filename }).toArray();
+        if (files.length === 0) {
+            return res.status(404).json({ message: 'File not found in GridFS' });
+        }
+
+        // Helper to read GridFS stream into a buffer
+        const getBuffer = () => new Promise((resolve, reject) => {
+            const chunks = [];
+            const stream = bucket.openDownloadStreamByName(asset.filename);
+            stream.on('data', chunk => chunks.push(chunk));
+            stream.on('error', err => reject(err));
+            stream.on('end', () => resolve(Buffer.concat(chunks)));
+        });
+
+        const mime = asset.mimeType;
+
+        // ──────────────────────────────────────────────
+        // 1. DOCX / DOC / PPTX / PPT  →  PDF
+        // ──────────────────────────────────────────────
+        const isOfficeDoc = [
+            'application/msword',
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'application/vnd.ms-powerpoint',
+            'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        ].includes(mime);
+
+        if (isOfficeDoc) {
+            try {
+                const inputBuf = await getBuffer();
+                const pdfBuf = await libreConvert(inputBuf, '.pdf', undefined);
+
+                res.set('Content-Type', 'application/pdf');
+                res.set('Content-Disposition', `inline; filename="${encodeURIComponent(asset.originalName)}.pdf"`);
+                res.set('Cache-Control', 'no-cache');
+                return res.send(pdfBuf);
+            } catch (err) {
+                console.error('[convert] LibreOffice error:', err.message);
+                return res.status(500).json({
+                    message: 'PDF conversion failed. Ensure LibreOffice is installed on the server.',
+                    detail: err.message,
+                });
+            }
+        }
+
+        // ──────────────────────────────────────────────
+        // 2. XLSX / CSV  →  Styled HTML
+        // ──────────────────────────────────────────────
+        const isSpreadsheet = [
+            'application/vnd.ms-excel',
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'text/csv',
+        ].includes(mime);
+
+        if (isSpreadsheet) {
+            try {
+                const inputBuf = await getBuffer();
+                const sheets = await spreadsheetFileToHtmlSections(inputBuf, asset.filename);
+
+                // Build tab buttons + sheet content
+                let tabButtons = '';
+                let sheetSections = '';
+
+                sheets.forEach((sheet, idx) => {
+                    tabButtons += `<button class="tab-btn ${idx === 0 ? 'active' : ''}" onclick="showSheet(${idx})">${escapeHtml(sheet.name)}</button>`;
+                    sheetSections += `<div class="sheet-section" id="sheet-${idx}">${sheet.tableHtml}</div>`;
+                });
+
+                const toolbarId = 'tb';
+                const fullHtml = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>${escapeHtml(asset.originalName)}</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; font-size: 13px; background: #fff; color: #202124; }
+    #layout { display: flex; flex-direction: column; height: 100%; }
+    #toolbar { flex-shrink: 0; background: #f8f9fa; border-bottom: 2px solid #dadce0; padding: 8px 16px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .filename { font-weight: 700; font-size: 13px; color: #1a73e8; margin-right: 8px; }
+    .tab-btn { padding: 4px 14px; border: 1px solid #dadce0; border-radius: 16px; background: #fff; color: #3c4043; cursor: pointer; font-size: 12px; transition: all 0.15s; }
+    .tab-btn:hover { background: #e8f0fe; border-color: #1a73e8; color: #1a73e8; }
+    .tab-btn.active { background: #1a73e8; color: #fff; border-color: #1a73e8; }
+    #scroller { flex: 1; overflow: auto; }
+    .sheet-section { display: none; }
+    .sheet-section.active { display: block; }
+    table { border-collapse: collapse; min-width: 100%; width: max-content; }
+    td, th { border: 1px solid #e0e0e0; padding: 6px 12px; white-space: nowrap; font-size: 12.5px; }
+    thead th { background: #e8eaf0; font-weight: 700; color: #1e293b; position: sticky; top: 0; z-index: 5; border-bottom: 2px solid #c7cde0; }
+    tbody tr:nth-child(even) td { background: #f9f9f9; }
+    tbody tr:hover td { background: #e8f0fe; }
+  </style>
+</head>
+<body>
+  <div id="layout">
+    <div id="toolbar">
+      <span class="filename">${escapeHtml(asset.originalName)}</span>
+      ${tabButtons}
+    </div>
+    <div id="scroller">
+      ${sheetSections}
+    </div>
+  </div>
+  <script>
+    // Show first sheet on load
+    var sections = document.querySelectorAll('.sheet-section');
+    if (sections.length > 0) sections[0].classList.add('active');
+    function showSheet(idx) {
+      sections.forEach(function(el, i) { el.classList.toggle('active', i === idx); });
+      document.querySelectorAll('.tab-btn').forEach(function(btn, i) { btn.classList.toggle('active', i === idx); });
+    }
+  </script>
+</body>
+</html>`;
+
+                res.set('Content-Type', 'text/html; charset=utf-8');
+                res.set('Content-Disposition', 'inline');
+                res.set('Cache-Control', 'no-cache');
+                return res.send(fullHtml);
+            } catch (err) {
+                console.error('[convert] Spreadsheet error:', err.message);
+                return res.status(500).json({ message: 'Spreadsheet conversion failed', detail: err.message });
+            }
+        }
+
+        // ──────────────────────────────────────────────
+        // 3. ZIP  →  JSON file listing
+        // ──────────────────────────────────────────────
+        const isZip = ['application/zip', 'application/x-zip-compressed'].includes(mime);
+
+        if (isZip) {
+            try {
+                const inputBuf = await getBuffer();
+                const zip = new AdmZip(inputBuf);
+                const entries = zip.getEntries().map(e => ({
+                    name: e.entryName,
+                    size: e.header.size,
+                    compressedSize: e.header.compressedSize,
+                    isDirectory: e.isDirectory,
+                    date: e.header.time ? new Date(e.header.time).toISOString() : null,
+                }));
+
+                return res.json({
+                    filename: asset.originalName,
+                    totalEntries: entries.length,
+                    totalSize: entries.reduce((s, e) => s + (e.size || 0), 0),
+                    entries,
+                });
+            } catch (err) {
+                console.error('[convert] ZIP error:', err.message);
+                return res.status(500).json({ message: 'Could not read ZIP file', detail: err.message });
+            }
+        }
+
+        // Unsupported type
+        return res.status(400).json({ message: 'No conversion available for this file type' });
+
+    } catch (err) {
+        console.error('[convert] Unhandled error:', err);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
+module.exports = router;
