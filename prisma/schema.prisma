@@ -1,0 +1,112 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("MONGO_URI")
+}
+
+model User {
+  id                      String    @id @default(auto()) @map("_id") @db.ObjectId
+  username                String    @unique
+  email                   String    @unique
+  password                String
+  userId                  String    @unique
+  role                    String    @default("user")
+  twoFactorEnabled        Boolean   @default(true)
+  twoFactorSecret         String?
+  twoFactorSetupCompleted Boolean   @default(false)
+  twoFactorTempSecret     String?
+  usedBytes               Int       @default(0)
+  quotaBytes              Int       @default(524288000)
+  failedLoginAttempts     Int       @default(0)
+  lockUntil               DateTime?
+  apiTokens               Json?
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+
+  @@index([role])
+  @@map("users")
+}
+
+model Asset {
+  id           String    @id @default(auto()) @map("_id") @db.ObjectId
+  userId       String
+  filename     String
+  originalName String
+  mimeType     String
+  size         Int
+  type         String
+  cdnUrl       String
+  folderId     String?   @db.ObjectId
+  workspaceId  String?   @db.ObjectId
+  isTrashed    Boolean   @default(false)
+  trashedAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([userId])
+  @@index([folderId])
+  @@index([workspaceId])
+  @@map("assets")
+}
+
+model Folder {
+  id          String    @id @default(auto()) @map("_id") @db.ObjectId
+  userId      String
+  name        String
+  parentId    String?   @db.ObjectId
+  workspaceId String?   @db.ObjectId
+  isTrashed   Boolean   @default(false)
+  trashedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([userId])
+  @@index([parentId])
+  @@index([workspaceId])
+  @@map("folders")
+}
+
+model Workspace {
+  id        String    @id @default(auto()) @map("_id") @db.ObjectId
+  name      String    @unique
+  createdBy String
+  members   Json?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([createdBy])
+  @@map("workspaces")
+}
+
+model Notification {
+  id        String    @id @default(auto()) @map("_id") @db.ObjectId
+  userId    String
+  title     String
+  message   String
+  type      String
+  metadata  Json?
+  read      Boolean   @default(false)
+  deleted   Boolean   @default(false)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([userId])
+  @@map("notifications")
+}
+
+model Log {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  username  String
+  userId    String
+  action    String
+  details   String?
+  timestamp DateTime @default(now())
+
+  @@index([userId])
+  @@index([action])
+  @@index([timestamp(sort: Desc)])
+  @@map("logs")
+}

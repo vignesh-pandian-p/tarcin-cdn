@@ -1,4 +1,4 @@
-require('../config/env').loadEnv();
+require('./loadEnv').loadEnv();
 const mongoose = require('mongoose');
 const User = require('../models/User');
 const Asset = require('../models/Asset');

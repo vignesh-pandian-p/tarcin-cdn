@@ -14,7 +14,7 @@
  * Default mode is dry-run.
  */
 
-require('../config/env').loadEnv();
+require('./loadEnv').loadEnv();
 
 const path = require('path');
 const mongoose = require('mongoose');

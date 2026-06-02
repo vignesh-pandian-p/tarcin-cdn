@@ -10,11 +10,11 @@
  *   node scripts/resetDb.js --email admin@cdn.local --password MyPass123 --username admin
  */
 
-require('../config/env').loadEnv()
+require('./loadEnv').loadEnv()
 const mongoose = require('mongoose')
 const bcrypt = require('bcryptjs')
 const { v4: uuidv4 } = require('uuid')
-
+ 
 // ── Parse optional CLI overrides ─────────────────────────────────────────────
 const args = process.argv.slice(2)
 function getArg(name) {
@@ -31,9 +31,6 @@ const User = require('../models/User')
 let Asset, Folder
 try { Asset = require('../models/Asset') } catch (_) { }
 try { Folder = require('../models/Folder') } catch (_) { }
-
-// ── Uploads directory  ────────────────────────────────────────────────────────
-const UPLOADS_DIR = path.join(__dirname, '..', 'uploads')
 
 async function resetDb() {
     console.log('\n🔄  Connecting to MongoDB...')

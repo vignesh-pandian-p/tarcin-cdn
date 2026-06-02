@@ -1,18 +1,37 @@
 {
-  "name": "next-frontend",
-  "version": "0.1.0",
+  "name": "tarcin-cdn",
+  "version": "2.0.0",
   "private": true,
+  "prisma": {
+    "seed": "node prisma/seed.js"
+  },
   "scripts": {
     "dev": "node server.js",
     "build": "cross-env NODE_ENV=production env-cmd -f .env.production next build",
     "start": "cross-env NODE_ENV=production node server.js",
-    "lint": "eslint"
+    "lint": "eslint",
+    "seed": "node src/scripts/seedAdmin.js",
+    "seed:admin": "node src/scripts/seedAdmin.js",
+    "db:reset": "node src/scripts/resetDb.js",
+    "db:migrate:safe": "node src/scripts/migrateSafe.js",
+    "db:migrate:safe:apply": "node src/scripts/migrateSafe.js --apply",
+    "prisma:generate": "env-cmd -f .env.local prisma generate --schema prisma/schema.prisma",
+    "prisma:generate:prod": "cross-env NODE_ENV=production env-cmd -f .env.production prisma generate --schema prisma/schema.prisma",
+    "prisma:push": "env-cmd -f .env.local prisma db push --schema prisma/schema.prisma",
+    "prisma:push:prod": "cross-env NODE_ENV=production env-cmd -f .env.production prisma db push --schema prisma/schema.prisma",
+    "prisma:seed": "cross-env NODE_ENV=development node prisma/seed.js",
+    "prisma:seed:fresh": "cross-env NODE_ENV=development PRISMA_SEED_FRESH=true node prisma/seed.js",
+    "prisma:seed:prod": "cross-env NODE_ENV=production node prisma/seed.js",
+    "prisma:seed:prod:fresh": "cross-env NODE_ENV=production PRISMA_SEED_FRESH=true node prisma/seed.js",
+    "prisma:setup": "npm run prisma:generate && npm run prisma:push && npm run prisma:seed:fresh",
+    "prisma:setup:prod": "npm run prisma:generate:prod && npm run prisma:push:prod && npm run prisma:seed:prod:fresh"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
     "@mui/icons-material": "^9.0.1",
     "@mui/material": "^9.0.1",
+    "@prisma/client": "^6.19.0",
     "@radix-ui/react-dropdown-menu": "^2.1.16",
     "adm-zip": "^0.5.17",
     "axios": "^1.16.1",
@@ -31,6 +50,7 @@
     "next": "16.2.6",
     "node-fetch": "^3.3.2",
     "pdfjs-dist": "^5.7.284",
+    "prisma": "^6.19.0",
     "qrcode": "^1.5.4",
     "react": "19.2.4",
     "react-dom": "19.2.4",
