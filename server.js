@@ -1,7 +1,6 @@
-// 1. Load Environment Variables natively using Next.js
-const { loadEnvConfig } = require('@next/env');
+// 1. Load environment variables with explicit production/local precedence
+require('./src/scripts/loadEnv').loadEnv();
 const dev = process.env.NODE_ENV !== 'production';
-loadEnvConfig(__dirname, dev);
 
 // 2. Standard Imports
 const express = require('express');
