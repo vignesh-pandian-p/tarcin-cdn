@@ -2,9 +2,6 @@
   "name": "tarcin-cdn",
   "version": "2.0.0",
   "private": true,
-  "prisma": {
-    "seed": "node prisma/seed.js"
-  },
   "scripts": {
     "dev": "node server.js",
     "build": "cross-env NODE_ENV=production env-cmd -f .env.production next build",

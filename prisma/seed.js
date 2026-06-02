@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const bcrypt = require('bcryptjs');
+const mongoose = require('mongoose');
 const { v4: uuidv4 } = require('uuid');
 const { PrismaClient } = require('@prisma/client');
 
@@ -12,16 +13,28 @@ const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'admin';
 const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'admin@imagecdn.local').toLowerCase();
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Admin@123';
 const FRESH_SEED = process.env.PRISMA_SEED_FRESH === 'true';
+const COLLECTIONS_TO_CLEAR = ['notifications', 'logs', 'assets', 'folders', 'workspaces', 'users'];
 
 async function clearDatabase() {
     console.log('Clearing MongoDB collections for a fresh Prisma seed...');
+    const connection = await mongoose.createConnection(process.env.MONGO_URI).asPromise();
 
-    await prisma.notification.deleteMany();
-    await prisma.log.deleteMany();
-    await prisma.asset.deleteMany();
-    await prisma.folder.deleteMany();
-    await prisma.workspace.deleteMany();
-    await prisma.user.deleteMany();
+    try {
+        const collections = await connection.db.listCollections({}, { nameOnly: true }).toArray();
+        const existingCollections = new Set(collections.map((collection) => collection.name));
+
+        for (const collectionName of COLLECTIONS_TO_CLEAR) {
+            if (!existingCollections.has(collectionName)) {
+                console.log(`Skipping missing collection: ${collectionName}`);
+                continue;
+            }
+
+            await connection.db.collection(collectionName).deleteMany({});
+            console.log(`Cleared collection: ${collectionName}`);
+        }
+    } finally {
+        await connection.close();
+    }
 }
 
 async function ensureAdmin() {
