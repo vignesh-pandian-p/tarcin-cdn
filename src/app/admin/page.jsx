@@ -15,6 +15,7 @@ import HistoryIcon from '@mui/icons-material/History';
 import PersonAddIcon from '@mui/icons-material/PersonAdd';
 import MailIcon from '@mui/icons-material/Mail';
 import LockIcon from '@mui/icons-material/Lock';
+import VisibilityIcon from '@mui/icons-material/Visibility';
 
 import React, { useState, useEffect, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
@@ -32,6 +33,8 @@ export default function AdminView() {
   const { ask } = useConfirmStore()
   const [showProfileDropdown, setShowProfileDropdown] = useState(false)
   const dropdownRef = React.useRef(null)
+  const [showPassword, setShowPassword] = useState(false)
+  const [showNewPassword, setShowNewPassword] = useState(false)
 
   const [users, setUsers] = useState([])
   const [workspaces, setWorkspaces] = useState([])
@@ -453,15 +456,21 @@ export default function AdminView() {
                   <label>Password</label>
                   <div className="adm-input-wrap">
                     <span className="adm-input-icon"><LockIcon sx={{ fontSize: 13 }} /></span>
-                    <input name="password" value={form.password} onChange={handleInputChange} className="adm-modal-input" style={{ paddingLeft: '36px' }} type="password" placeholder="min 6 characters" />
+                    <input name="password" value={form.password} onChange={handleInputChange} className="adm-modal-input" style={{ paddingLeft: '36px', paddingRight: '40px' }} type={showPassword ? 'text' : 'password'} placeholder="min 6 characters" />
+                    <button type="button" className="adm-eye-btn" onClick={() => setShowPassword(p => !p)} tabIndex="-1">
+                      <VisibilityIcon sx={{ fontSize: 14 }} />
+                    </button>
                   </div>
                 </div>
                 <div className="adm-form-group">
                   <label>Role</label>
-                  <select name="role" value={form.role} onChange={handleInputChange} className="adm-modal-input">
-                    <option value="user">User</option>
-                    <option value="admin">Admin</option>
-                  </select>
+                  <div className="adm-input-wrap">
+                    <select name="role" value={form.role} onChange={handleInputChange} className="adm-modal-input" style={{ paddingRight: '36px' }}>
+                      <option value="user">User</option>
+                      <option value="admin">Admin</option>
+                    </select>
+                    <span className="adm-select-arrow">▾</span>
+                  </div>
                 </div>
                 {modal.error && <p className="adm-modal-error"><ErrorIcon sx={{ fontSize: 13 }} /> {modal.error}</p>}
               </div>
@@ -481,7 +490,10 @@ export default function AdminView() {
               <div className="adm-modal-body">
                 <div className="adm-input-wrap">
                   <span className="adm-input-icon"><LockIcon sx={{ fontSize: 13 }} /></span>
-                  <input name="newPassword" value={form.newPassword} onChange={handleInputChange} className="adm-modal-input" style={{ paddingLeft: '36px' }} type="password" placeholder="New password (min 6 chars)" onKeyDown={e => e.key === 'Enter' && submitResetPassword()} autoFocus />
+                  <input name="newPassword" value={form.newPassword} onChange={handleInputChange} className="adm-modal-input" style={{ paddingLeft: '36px', paddingRight: '40px' }} type={showNewPassword ? 'text' : 'password'} placeholder="New password (min 6 chars)" onKeyDown={e => e.key === 'Enter' && submitResetPassword()} autoFocus />
+                  <button type="button" className="adm-eye-btn" onClick={() => setShowNewPassword(p => !p)} tabIndex="-1">
+                    <VisibilityIcon sx={{ fontSize: 14 }} />
+                  </button>
                 </div>
                 {modal.error && <p className="adm-modal-error"><ErrorIcon sx={{ fontSize: 13 }} /> {modal.error}</p>}
               </div>
@@ -687,6 +699,17 @@ const ADMIN_CSS = `
   .adm-form-group label { font-size: 12px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px; }
   .adm-input-wrap { position: relative; }
   .adm-input-icon { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: #94a3b8; pointer-events: none; }
+  .adm-eye-btn {
+    position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
+    background: none; border: none; color: #94a3b8; cursor: pointer;
+    display: flex; align-items: center; padding: 2px;
+    transition: color 0.15s;
+  }
+  .adm-eye-btn:hover { color: #2563eb; }
+  .adm-select-arrow {
+    position: absolute; right: 12px; top: 50%; transform: translateY(-50%);
+    color: #94a3b8; pointer-events: none; font-size: 14px; line-height: 1;
+  }
   .adm-modal-input {
     width: 100%; padding: 10px 14px; background: #f8faff;
     border: 1.5px solid #e2e8f0; color: #0f172a; border-radius: 9px;
