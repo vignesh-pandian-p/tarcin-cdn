@@ -621,6 +621,23 @@ const DashboardView = () => {
     authStore.fetchMe().catch(() => {})
   }, [])
 
+  // ── Handle ?workspace= query param (from notification "Open Workspace" link) ──
+  // Runs whenever workspaces list loads or the query param changes.
+  // Finds the matching workspace and switches to it, then cleans the URL.
+  useEffect(() => {
+    const workspaceId = searchParams.get('workspace')
+    if (!workspaceId || !workspaceStore.workspaces.length) return
+    const target = workspaceStore.workspaces.find(ws => ws._id === workspaceId)
+    if (target) {
+      workspaceStore.setCurrentWorkspace(target)
+      setShowSharedWorkspaces(true)
+      // Clean the URL so the param doesn't persist
+      router.replace('/dashboard')
+    }
+  }, [searchParams, workspaceStore.workspaces]) // eslint-disable-line react-hooks/exhaustive-deps
+
+
+
   useEffect(() => {
     explorerStore.fetchAllFolders()
   }, [workspaceStore.currentWorkspace?._id])
