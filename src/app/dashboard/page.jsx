@@ -1082,7 +1082,7 @@ const DashboardView = () => {
                           }
                         }} style={{ cursor: 'pointer' }}>
                           <button className="tcdn-fav-star" onClick={e => { e.stopPropagation(); toggleFavourite(fav) }} title="Remove"><StarIcon sx={{ fontSize: 13, color: '#f59e0b' }} /></button>
-                          <div className="tcdn-fav-icon">{fav.type === 'folder' ? <FolderIcon sx={{ fontSize: 40 }} /> : <DescriptionIcon sx={{ fontSize: 36, color: '#5c9eff' }} />}</div>
+                          <div className="tcdn-fav-icon">{fav.type === 'folder' ? <FolderIcon sx={{ fontSize: 40, color: '#2563eb' }} /> : <DescriptionIcon sx={{ fontSize: 36, color: '#5c9eff' }} />}</div>
                           <div className="tcdn-fav-name" title={fav.name||fav.originalName}>{fav.name||fav.originalName}</div>
                           <div className="tcdn-fav-type">{fav.type==='folder'?'Folder':(fav.originalName?.split('.').pop()?.toUpperCase() || fav.mimeType?.split('/')[1]?.split('.').pop()?.toUpperCase() || 'File')}</div>
                         </div>
@@ -1306,7 +1306,7 @@ const DashboardView = () => {
                 <div className="tcdn-listview">
                   {sortedFolders.map((folder, idx) => (
                     <div key={folder._id + '_' + idx} className="tcdn-list-item" onDoubleClick={()=>navigateToFolder(folder._id,folder.name)}>
-                      <FolderIcon sx={{ fontSize: 20 }} />
+                      <FolderIcon sx={{ fontSize: 20, color: '#2563eb' }} />
                       <span className="tcdn-list-name">{folder.name}</span>
                       <span className="tcdn-list-meta">—</span>
                       <span className="tcdn-list-date">{formatDate(folder.createdAt)}</span>
@@ -1354,7 +1354,7 @@ const DashboardView = () => {
                     <tbody>
                       {sortedFolders.map((folder, idx) => (
                         <tr key={folder._id + '_' + idx} className="tcdn-table-row" onDoubleClick={()=>navigateToFolder(folder._id,folder.name)}>
-                          <td><div className="tcdn-table-name-cell"><FolderIcon sx={{ fontSize: 16 }} /> {folder.name}</div></td>
+                          <td><div className="tcdn-table-name-cell"><FolderIcon sx={{ fontSize: 16, color: '#2563eb' }} /> {folder.name}</div></td>
                           <td><span className="tcdn-badge folder">Folder</span></td>
                           <td>—</td><td>{formatDate(folder.createdAt)}</td><td>—</td>
                           <td className="tcdn-table-actions">
@@ -1391,7 +1391,7 @@ const DashboardView = () => {
             </div>
 
             <div className="tcdn-statusbar">
-              <span><FolderIcon sx={{ fontSize: 12 }} /> {explorerStore.folders.length} Folders</span>
+              <span><FolderIcon sx={{ fontSize: 12, color: '#2563eb' }} /> {explorerStore.folders.length} Folders</span>
               <span><DescriptionIcon sx={{ fontSize: 12 }} /> {explorerStore.images.length} Files</span>
               <ClientOnly>
                 <span><StorageIcon sx={{ fontSize: 12 }} /> {formatSize(authStore.user?.usedBytes || 0)} used</span>
