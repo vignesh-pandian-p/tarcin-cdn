@@ -569,7 +569,7 @@ const DashboardView = () => {
       setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'converting', title: asset.originalName, downloadUrl: getDownloadUrl(asset), content: isZip ? 'Reading archive...' : 'Converting...', zipData: null, mimeType: asset.mimeType, extension: ext } }))
       try {
         const token = localStorage.getItem('cdn_token')
-        const response = await fetch(`${API_BASE_URL}/convert/${asset._id}`, { headers: { 'Authorization': `Bearer ${token}` } })
+        const response = await fetch(`/api/convert/${asset._id}`, { headers: { 'Authorization': `Bearer ${token}` } })
         if (!response.ok) throw new Error('Server error')
         const contentType = response.headers.get('content-type') || ''
         if (isZip) { const zipData = await response.json(); setModal(p => ({ ...p, viewer: { ...p.viewer, isOpen: true, type: 'zip', zipData } })) }

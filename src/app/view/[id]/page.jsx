@@ -65,7 +65,7 @@ export default function ViewAssetPage() {
           setViewer({ type: 'converting', title: asset.originalName, content: isZip ? 'Reading archive...' : 'Converting document...', downloadUrl: getDownloadUrl(asset) })
           
           try {
-            const response = await fetch(`${API_BASE_URL}/convert/${asset._id}`, { headers: { 'Authorization': `Bearer ${authStore.token}` } })
+            const response = await fetch(`/api/convert/${asset._id}`, { headers: { 'Authorization': `Bearer ${authStore.token}` } })
             if (!response.ok) throw new Error('Server error during conversion')
             const contentType = response.headers.get('content-type') || ''
             
