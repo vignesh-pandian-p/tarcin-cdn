@@ -32,11 +32,13 @@ export const useWorkspaceStore = create((set, get) => ({
 
     createWorkspace: async (name) => {
         const { data } = await api.post('/workspaces', { name })
-        set(state => ({
-            workspaces: [...state.workspaces, data.workspace]
-        }))
+        // NOTE: Do NOT manually push to workspaces here.
+        // The WORKSPACE_ADDED socket event fires immediately after creation
+        // and adds it via handleSocketEvent (which has a dedup guard).
+        // Adding it here too causes the workspace to appear twice.
         return data.workspace
     },
+
 
     inviteUser: async (workspaceId, email, role) => {
         const { data } = await api.post(`/workspaces/${workspaceId}/invite`, { email, role })
