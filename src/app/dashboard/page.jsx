@@ -572,11 +572,24 @@ const DashboardView = () => {
         const response = await fetch(`/api/convert/${asset._id}`, { headers: { 'Authorization': `Bearer ${token}` } })
         if (!response.ok) throw new Error('Server error')
         const contentType = response.headers.get('content-type') || ''
-        if (isZip) { const zipData = await response.json(); setModal(p => ({ ...p, viewer: { ...p.viewer, isOpen: true, type: 'zip', zipData } })) }
-        else if (contentType.includes('application/pdf')) { const blob = await response.blob(); const blobUrl = URL.createObjectURL(blob); setModal(p => ({ ...p, viewer: { ...p.viewer, isOpen: true, type: 'pdf', url: blobUrl } })) }
-        else if (contentType.includes('text/html')) { let htmlContent = await response.text(); htmlContent = htmlContent.replace('</head>', '<style>.modal-head{display:none!important} .modal{max-width:none!important;border-radius:0!important;border:none!important;box-shadow:none!important;height:100vh!important;margin:0!important} body{padding:0!important;margin:0!important;background:transparent!important}</style></head>'); setModal(p => ({ ...p, viewer: { ...p.viewer, isOpen: true, type: 'html-doc', content: htmlContent } })) }
+        if (isZip) { 
+            const zipData = await response.json(); 
+            setModal(p => (p.viewer.isOpen && p.viewer.assetId === asset._id) ? { ...p, viewer: { ...p.viewer, type: 'zip', zipData } } : p) 
+        }
+        else if (contentType.includes('application/pdf')) { 
+            const blob = await response.blob(); 
+            const blobUrl = URL.createObjectURL(blob); 
+            setModal(p => (p.viewer.isOpen && p.viewer.assetId === asset._id) ? { ...p, viewer: { ...p.viewer, type: 'pdf', url: blobUrl } } : p) 
+        }
+        else if (contentType.includes('text/html')) { 
+            let htmlContent = await response.text(); 
+            htmlContent = htmlContent.replace('</head>', '<style>.modal-head{display:none!important} .modal{max-width:none!important;border-radius:0!important;border:none!important;box-shadow:none!important;height:100vh!important;margin:0!important} body{padding:0!important;margin:0!important;background:transparent!important}</style></head>'); 
+            setModal(p => (p.viewer.isOpen && p.viewer.assetId === asset._id) ? { ...p, viewer: { ...p.viewer, type: 'html-doc', content: htmlContent } } : p) 
+        }
         else throw new Error('Unexpected response')
-      } catch { setModal(p => ({ ...p, viewer: { ...p.viewer, isOpen: true, type: 'error', content: 'Conversion failed' } })) }
+      } catch { 
+          setModal(p => (p.viewer.isOpen && p.viewer.assetId === asset._id) ? { ...p, viewer: { ...p.viewer, type: 'error', content: 'Conversion failed' } } : p) 
+      }
       return
     }
     window.open(asset.cdnUrl, '_blank')
@@ -1575,7 +1588,7 @@ const DashboardView = () => {
                 {modal.viewer.type==='image'&&<img src={modal.viewer.url + '?inline=1'} alt={modal.viewer.title} style={{maxWidth:'100%',maxHeight:'100%',objectFit:'contain'}}/>}
                 {modal.viewer.type==='video'&&<video src={modal.viewer.url} controls autoPlay style={{width:'100%',height:'100%'}}/>}
                 {modal.viewer.type==='audio'&&<audio src={modal.viewer.url} controls autoPlay style={{width:'100%',marginTop:'20px'}}/>}
-                {(modal.viewer.type==='pdf'||modal.viewer.type==='office')&&<iframe src={`${modal.viewer.url}#toolbar=0`} style={{width:'100%',height:'100%',border:'none'}} title={modal.viewer.title}/>}
+                {(modal.viewer.type==='pdf'||modal.viewer.type==='office')&&<iframe src={modal.viewer.url?.startsWith('blob:') ? `${modal.viewer.url}#toolbar=0` : `${modal.viewer.url}${modal.viewer.url?.includes('?') ? '&' : '?'}cb=${Date.now()}#toolbar=0`} style={{width:'100%',height:'100%',border:'none'}} title={modal.viewer.title}/>}
                 {modal.viewer.type==='text'&&<pre style={{margin:0,padding:'24px',color:'#1e293b',overflow:'auto',width:'100%',height:'100%',fontSize:'13px',fontFamily:'monospace',alignSelf:'flex-start',background:'#f8faff'}}>{modal.viewer.content}</pre>}
                 {modal.viewer.type==='code'&&(
                   <div style={{width:'100%',height:'100%',overflow:'auto',background:'#0f1829',display:'flex',flexDirection:'column'}}>

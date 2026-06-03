@@ -16,6 +16,7 @@ const libreConvert = promisify(libre.convert);
 const http = require('http');
 const { Server } = require('socket.io');
 const { escapeHtml, spreadsheetFileToHtmlSections } = require('./src/utils/spreadsheetHtml');
+const { getCachedBinary, setCachedBinary, getCached, setCached } = require('./src/utils/redisCache');
 
 // 3. Import your existing route handlers
 const authRoutes = require('./src/routes/auth');
@@ -313,7 +314,12 @@ nextApp.prepare().then(async () => {
         const { userId, filename } = req.params;
         const mongoose = require('mongoose');
         try {
-            const asset = await Asset.findOne({ userId, filename });
+            const cacheKeyMeta = `cache:asset_meta:${userId}:${filename}`;
+            let asset = await getCached(cacheKeyMeta);
+            if (!asset) {
+                asset = await Asset.findOne({ userId, filename });
+                if (asset) setCached(cacheKeyMeta, asset, 2592000);
+            }
             if (!asset) return res.status(404).send('<h2>File not found</h2>');
 
             // Check file exists in GridFS
@@ -351,29 +357,79 @@ nextApp.prepare().then(async () => {
     });
 
     // Helper: stream a file from GridFS directly to response
-    async function streamFromGridFS(res, filename, mimeType) {
+    async function streamFromGridFS(res, filename, mimeType, userId) {
         const mongoose = require('mongoose');
+        const ext = path.extname(filename).toLowerCase();
+        
+        let contentType = mimeType;
+        
+        // If no mimeType provided, fetch it from asset_meta cache
+        if (!contentType && userId) {
+            try {
+                const cacheKeyMeta = `cache:asset_meta:${userId}:${filename}`;
+                let asset = await getCached(cacheKeyMeta);
+                if (!asset) {
+                    const Asset = require('./src/models/Asset');
+                    asset = await Asset.findOne({ userId, filename });
+                    if (asset) setCached(cacheKeyMeta, asset, 2592000);
+                }
+                if (asset && asset.mimeType) {
+                    contentType = asset.mimeType;
+                }
+            } catch (err) {}
+        }
+        
+        if (!contentType) {
+            if (ext === '.csv') contentType = 'text/plain; charset=utf-8';
+            else if (['.glb','.gltf'].includes(ext)) contentType = 'model/gltf-binary';
+            else if (ext === '.pdf') contentType = 'application/pdf';
+            else if (ext === '.png') contentType = 'image/png';
+            else if (['.jpg','.jpeg'].includes(ext)) contentType = 'image/jpeg';
+            else if (ext === '.mp4') contentType = 'video/mp4';
+            else contentType = 'application/octet-stream';
+        }
+        
+        res.setHeader('Content-Type', contentType);
+        res.setHeader('Content-Disposition', 'inline');
+        res.setHeader('Cache-Control', 'public, max-age=2592000');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Access-Control-Allow-Origin', '*');
+
+        let cacheKeyData = null;
+        if (userId) {
+            cacheKeyData = `cache:asset_data:${userId}:${filename}`;
+            const cachedBinary = await getCachedBinary(cacheKeyData);
+            if (cachedBinary) {
+                res.setHeader('Content-Length', cachedBinary.length);
+                res.setHeader('X-Cache-Asset', 'HIT');
+                return res.end(cachedBinary);
+            }
+        }
+
         const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'assets' });
         const files = await bucket.find({ filename }).toArray();
         if (files.length === 0) return res.status(404).json({ message: 'File not found' });
         const file = files[0];
-        const ext = path.extname(filename).toLowerCase();
-        let contentType = mimeType || file.metadata?.mimetype || 'application/octet-stream';
-        if (ext === '.csv') contentType = 'text/plain; charset=utf-8';
-        if (['.glb','.gltf'].includes(ext)) contentType = 'model/gltf-binary';
-        res.setHeader('Content-Type', contentType);
+        
         res.setHeader('Content-Length', file.length);
-        res.setHeader('Content-Disposition', 'inline');
-        res.setHeader('Cache-Control', 'public, max-age=86400');
-        res.setHeader('X-Content-Type-Options', 'nosniff');
-        res.setHeader('Access-Control-Allow-Origin', '*');
-        bucket.openDownloadStreamByName(filename).pipe(res);
+        res.setHeader('X-Cache-Asset', 'MISS');
+        
+        const stream = bucket.openDownloadStreamByName(filename);
+        if (cacheKeyData) {
+            const chunks = [];
+            stream.on('data', chunk => chunks.push(chunk));
+            stream.on('end', () => {
+                const fullBuffer = Buffer.concat(chunks);
+                setCachedBinary(cacheKeyData, fullBuffer, 2592000);
+            });
+        }
+        stream.pipe(res);
     }
 
     // 4b. /cdn/:userId/:filename — smart serving (navigation detection + GridFS stream)
     app.get('/cdn/:userId/:filename', async (req, res) => {
         const { userId, filename } = req.params;
-        if (req.query.raw) return streamFromGridFS(res, filename);
+        if (req.query.raw) return streamFromGridFS(res, filename, null, userId);
 
         const accept = req.headers['accept'] || '';
         const dest = req.headers['sec-fetch-dest'] || '';
@@ -392,7 +448,12 @@ nextApp.prepare().then(async () => {
             const escapeHtml = (unsafe) => (unsafe||'').toString().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
             let displayName = filename;
             try {
-                const asset = await Asset.findOne({ userId, filename });
+                const cacheKeyMeta = `cache:asset_meta:${userId}:${filename}`;
+                let asset = await getCached(cacheKeyMeta);
+                if (!asset) {
+                    asset = await Asset.findOne({ userId, filename });
+                    if (asset) setCached(cacheKeyMeta, asset, 2592000);
+                }
                 if (asset && asset.originalName) displayName = asset.originalName;
             } catch (err) {}
 
@@ -428,7 +489,7 @@ nextApp.prepare().then(async () => {
 
         // All remaining cases: stream directly from GridFS
         if (isBinaryExt || isNativeMedia || dest === 'iframe' || isMediaExt || isMediaDest) {
-            return streamFromGridFS(res, filename);
+            return streamFromGridFS(res, filename, null, userId);
         }
 
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
@@ -442,16 +503,39 @@ nextApp.prepare().then(async () => {
         const AssetModel = require('./src/models/Asset');
         const { userId, filename } = req.params;
         try {
-            const asset = await AssetModel.findOne({ userId, filename });
+            const cacheKeyMeta = `cache:asset_meta:${userId}:${filename}`;
+            let asset = await getCached(cacheKeyMeta);
+            if (!asset) {
+                asset = await AssetModel.findOne({ userId, filename });
+                if (asset) setCached(cacheKeyMeta, asset, 2592000);
+            }
             const downloadName = asset?.originalName || filename;
+            res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(downloadName)}"`);
+            res.setHeader('Content-Type', asset?.mimeType || 'application/octet-stream');
+
+            const cacheKeyData = `cache:asset_data:${userId}:${filename}`;
+            const cachedBinary = await getCachedBinary(cacheKeyData);
+            if (cachedBinary) {
+                res.setHeader('Content-Length', cachedBinary.length);
+                res.setHeader('X-Cache-Asset', 'HIT');
+                return res.send(cachedBinary);
+            }
+
             const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'assets' });
             const files = await bucket.find({ filename }).toArray();
             if (files.length === 0) return res.status(404).json({ message: 'File not found' });
             const file = files[0];
-            res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(downloadName)}"`);
-            res.setHeader('Content-Type', asset?.mimeType || 'application/octet-stream');
             res.setHeader('Content-Length', file.length);
-            bucket.openDownloadStreamByName(filename).pipe(res);
+            res.setHeader('X-Cache-Asset', 'MISS');
+            
+            const stream = bucket.openDownloadStreamByName(filename);
+            const chunks = [];
+            stream.on('data', chunk => chunks.push(chunk));
+            stream.on('end', () => {
+                const fullBuffer = Buffer.concat(chunks);
+                setCachedBinary(cacheKeyData, fullBuffer, 2592000);
+            });
+            stream.pipe(res);
         } catch (err) {
             console.error('Download Error:', err);
             if (!res.headersSent) res.status(500).json({ message: 'Internal server error' });

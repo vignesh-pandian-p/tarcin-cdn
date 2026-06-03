@@ -9,6 +9,7 @@ const authMiddleware = require('../middleware/auth');
 const Asset = require('../models/Asset');
 const Workspace = require('../models/Workspace');
 const { escapeHtml, spreadsheetFileToHtmlSections } = require('../utils/spreadsheetHtml');
+const { getCachedBinary, setCachedBinary } = require('../utils/redisCache');
 
 // ── Ensure LibreOffice's program dir is in PATH so libreoffice-convert finds soffice ──
 const libreOfficeBin = process.env.LIBREOFFICE_PATH
@@ -79,13 +80,21 @@ router.get('/:assetId', authMiddleware, async (req, res) => {
 
         if (isOfficeDoc) {
             try {
-                const inputBuf = await getBuffer();
-                const pdfBuf = await libreConvert(inputBuf, '.pdf', undefined);
+                const cacheKey = `cache:convert:pdf:${asset._id}`;
+                let pdfBuf = await getCachedBinary(cacheKey);
+
+                if (pdfBuf) {
+                    res.set('X-Cache-Asset', 'HIT');
+                } else {
+                    const inputBuf = await getBuffer();
+                    pdfBuf = await libreConvert(inputBuf, '.pdf', undefined);
+                    setCachedBinary(cacheKey, pdfBuf, 2592000);
+                }
 
                 res.set('Content-Type', 'application/pdf');
                 res.set('Content-Disposition', `inline; filename="${encodeURIComponent(asset.originalName)}.pdf"`);
-                res.set('Cache-Control', 'no-cache');
-                return res.send(pdfBuf);
+                res.set('Cache-Control', 'public, max-age=2592000');
+                return res.end(pdfBuf);
             } catch (err) {
                 console.error('[convert] LibreOffice error:', err.message);
                 return res.status(500).json({

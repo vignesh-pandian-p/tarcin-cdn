@@ -34,6 +34,9 @@ async function updateUserUsage(userId, bytes, action = 'add') {
             return null;
         }
 
+        const { invalidateCached } = require('./redisCache');
+        await invalidateCached(`cache:user:${userId}`);
+
         console.log(`✓ Quota updated for user ${userId}: ${action}ed ${bytes} bytes (Total: ${result.usedBytes} bytes)`);
         return result;
     } catch (err) {

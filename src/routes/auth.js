@@ -40,8 +40,10 @@ router.post('/register', (req, res) => {
     });
 });
 
+const cacheMiddleware = require('../middleware/cacheMiddleware');
+
 // GET /api/auth/me - Sync current user profile
-router.get('/me', authMiddleware, async (req, res) => {
+router.get('/me', authMiddleware, cacheMiddleware(1800, (req) => `cache:user:${req.user.userId}`), async (req, res) => {
     try {
         const user = await User.findOne({ userId: req.user.userId });
         if (!user) {

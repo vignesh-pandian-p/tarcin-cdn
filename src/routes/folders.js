@@ -79,6 +79,9 @@ router.post('/', authMiddleware, workspaceAuth('Member'), async (req, res) => {
 
         const io = req.app.get('io');
         const room = folder.workspaceId ? folder.workspaceId.toString() : folder.userId.toString();
+        
+        await invalidateSet(`keys:folders:${room}`);
+        
         io.to(room).emit('FOLDER_CREATED', folder);
     } catch (err) {
         console.error('Create folder error:', err);
@@ -86,8 +89,23 @@ router.post('/', authMiddleware, workspaceAuth('Member'), async (req, res) => {
     }
 });
 
+const { invalidateCached, trackKeyInSet, invalidateSet } = require('../utils/redisCache');
+const cacheMiddleware = require('../middleware/cacheMiddleware');
+
 // GET /api/folders?parentId= — List folders in a parent
-router.get('/', authMiddleware, workspaceAuth('Viewer'), async (req, res) => {
+router.get('/', authMiddleware, workspaceAuth('Viewer'), cacheMiddleware(300, (req) => {
+    // Generate a unique cache key for this specific folder view
+    const parentId = req.query.parentId && req.query.parentId !== 'null' ? req.query.parentId : 'root';
+    const workspaceId = req.query.workspaceId && req.query.workspaceId !== 'null' ? req.query.workspaceId : null;
+    const scope = workspaceId || req.user.userId;
+    const searchQuery = req.query.search || '';
+    
+    const key = `cache:folders:${scope}:${parentId}:${searchQuery}`;
+    
+    // Track this key in a set for easy bulk invalidation later
+    trackKeyInSet(`keys:folders:${scope}`, key, 300);
+    return key;
+}), async (req, res) => {
     try {
         const parentId = req.query.parentId || null;
         const workspaceId = req.query.workspaceId;
@@ -169,6 +187,9 @@ router.patch('/:id', authMiddleware, async (req, res) => {
 
         const io = req.app.get('io');
         const room = folder.workspaceId ? folder.workspaceId.toString() : folder.userId.toString();
+        
+        await invalidateSet(`keys:folders:${room}`);
+        
         io.to(room).emit('FOLDER_UPDATED', folder);
     } catch (err) {
         console.error('Rename folder error:', err);
@@ -205,6 +226,9 @@ router.patch('/:id/move', authMiddleware, async (req, res) => {
 
         const io = req.app.get('io');
         const room = folder.workspaceId ? folder.workspaceId.toString() : folder.userId.toString();
+        
+        await invalidateSet(`keys:folders:${room}`);
+        
         io.to(room).emit('FOLDER_UPDATED', folder);
     } catch (err) {
         console.error('Move folder error:', err);
@@ -236,6 +260,9 @@ router.delete('/:id', authMiddleware, async (req, res) => {
 
         const io = req.app.get('io');
         const room = folder.workspaceId ? folder.workspaceId.toString() : folder.userId.toString();
+        
+        await invalidateSet(`keys:folders:${room}`);
+        
         io.to(room).emit('FOLDER_DELETED', folder._id);
     } catch (err) {
         console.error('Delete folder error:', err);

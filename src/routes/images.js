@@ -229,6 +229,7 @@ router.post('/upload', authMiddleware, uploadMiddleware, workspaceAuth('Member')
 
         const io = req.app.get('io');
         const room = asset.workspaceId ? asset.workspaceId.toString() : asset.userId.toString();
+        await invalidateSet(`keys:images:${room}`);
         io.to(room).emit('ASSET_CREATED', asset);
     } catch (err) {
         console.error('Upload error:', err);
@@ -236,8 +237,20 @@ router.post('/upload', authMiddleware, uploadMiddleware, workspaceAuth('Member')
     }
 });
 
+const cacheMiddleware = require('../middleware/cacheMiddleware');
+const { invalidateSet, trackKeyInSet } = require('../utils/redisCache');
+
 // GET /api/images?folderId=  (null/missing = root)
-router.get('/', authMiddleware, workspaceAuth('Viewer'), async (req, res) => {
+router.get('/', authMiddleware, workspaceAuth('Viewer'), cacheMiddleware(300, (req) => {
+    const folderId = req.query.folderId && req.query.folderId !== 'null' ? req.query.folderId : 'root';
+    const workspaceId = req.query.workspaceId && req.query.workspaceId !== 'null' ? req.query.workspaceId : null;
+    const scope = workspaceId || req.user.userId;
+    const searchQuery = req.query.search || '';
+    
+    const key = `cache:images:${scope}:${folderId}:${searchQuery}`;
+    trackKeyInSet(`keys:images:${scope}`, key, 300);
+    return key;
+}), async (req, res) => {
     try {
         const folderId = req.query.folderId;
         const workspaceId = req.query.workspaceId;
@@ -317,6 +330,7 @@ router.patch('/:id', authMiddleware, async (req, res) => {
 
         const io = req.app.get('io');
         const room = asset.workspaceId ? asset.workspaceId.toString() : asset.userId.toString();
+        await invalidateSet(`keys:images:${room}`);
         io.to(room).emit('ASSET_UPDATED', asset);
     } catch (err) {
         console.error('Rename asset error:', err);
@@ -349,6 +363,7 @@ router.patch('/:id/move', authMiddleware, async (req, res) => {
 
         const io = req.app.get('io');
         const room = asset.workspaceId ? asset.workspaceId.toString() : asset.userId.toString();
+        await invalidateSet(`keys:images:${room}`);
         io.to(room).emit('ASSET_UPDATED', asset);
     } catch (err) {
         console.error('Move asset error:', err);
@@ -381,6 +396,7 @@ router.delete('/:id', authMiddleware, async (req, res) => {
 
         const io = req.app.get('io');
         const room = asset.workspaceId ? asset.workspaceId.toString() : asset.userId.toString();
+        await invalidateSet(`keys:images:${room}`);
         io.to(room).emit('ASSET_DELETED', asset._id);
     } catch (err) {
         console.error('Delete error:', err);
