@@ -51,6 +51,10 @@ router.get('/:assetId', authMiddleware, async (req, res) => {
         const allowed = await canAccess(asset, req.user.userId);
         if (!allowed) return res.status(403).json({ message: 'Forbidden' });
 
+        // NOTE: View tracking is NOT done here.
+        // The /view/[id] page calls POST /api/images/track-view/:id once on load.
+        // The dashboard preview does NOT track views (it calls this endpoint but that's OK).
+
         const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'assets' });
         const files = await bucket.find({ filename: asset.filename }).toArray();
         if (files.length === 0) {

@@ -41,6 +41,10 @@ const assetSchema = new mongoose.Schema({
         ref: 'Workspace',
         default: null,
     },
+    views: {
+        type: Number,
+        default: 0,
+    },
     isTrashed: {
         type: Boolean,
         default: false,

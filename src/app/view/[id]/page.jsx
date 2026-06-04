@@ -4,7 +4,7 @@ import ErrorIcon from '@mui/icons-material/Error';
 import InsertDriveFileIcon from '@mui/icons-material/InsertDriveFile';
 import FileDownloadIcon from '@mui/icons-material/FileDownload';
 
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { useParams } from 'next/navigation'
 
 import api from '../../../api/axios'
@@ -17,6 +17,17 @@ export default function ViewAssetPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [viewer, setViewer] = useState(null)
+  const viewTracked = useRef(false)  // guard: track at most ONE view per page mount
+
+  // Track view ONCE per mount — separate from the auth-dependent loader
+  // so that re-runs due to authStore.token changes don't inflate the count
+  useEffect(() => {
+    if (!id || viewTracked.current) return
+    const token = typeof window !== 'undefined' ? localStorage.getItem('cdn_token') : null
+    if (!token) return
+    viewTracked.current = true
+    api.post(`/images/track-view/${id}`).catch(() => {})
+  }, [id])  // only runs when id changes, never re-runs due to auth
 
   useEffect(() => {
     if (!id) return
@@ -50,7 +61,7 @@ export default function ViewAssetPage() {
         } else if (asset.type === 'audio' || asset.mimeType?.startsWith('audio/')) {
           setViewer({ type: 'audio', url: asset.cdnUrl, title: asset.originalName, downloadUrl: getDownloadUrl(asset) })
         } else if (asset.mimeType === 'application/pdf') {
-          setViewer({ type: 'pdf', url: asset.cdnUrl, title: asset.originalName, downloadUrl: getDownloadUrl(asset) })
+          setViewer({ type: 'pdf', url: asset.cdnUrl + '?raw=true', title: asset.originalName, downloadUrl: getDownloadUrl(asset) })
         } else if ((asset.type === 'document' && textTypes.includes(asset.mimeType)) || asset.type === 'code' || codeExts.has(ext)) {
           setViewer({ type: 'text', title: asset.originalName, content: 'Loading...', downloadUrl: getDownloadUrl(asset) })
           try {

@@ -429,6 +429,46 @@ nextApp.prepare().then(async () => {
     // 4b. /cdn/:userId/:filename — smart serving (navigation detection + GridFS stream)
     app.get('/cdn/:userId/:filename', async (req, res) => {
         const { userId, filename } = req.params;
+
+        // --- 📊 UNIFIED VIEW TRACKING LOGIC ---
+        // A "view" is ANY external access (direct visit, API, embedded on another site).
+        // It is NOT a view if:
+        // 1. It's fetched by the internal dashboard preview (same-origin / referer matching)
+        // 2. It's a subsequent chunk of a media stream (Range request > 0)
+        // 3. It's an explicit raw data fetch triggered by our own HTML wrapper (?raw=true)
+        
+        const fetchSite = req.headers['sec-fetch-site'] || '';
+        const fetchDest = req.headers['sec-fetch-dest'] || '';
+        const range = req.headers['range'] || '';
+        const host = req.get('host') || '';
+        const referer = req.headers.referer || '';
+        
+        const isInternalDashboard = fetchSite === 'same-origin' || referer.includes(host);
+        const isFirstChunk = !range || range.startsWith('bytes=0-');
+        
+        // Track if:
+        // 1. External embed or direct access (!isInternalDashboard)
+        // 2. OR explicit new tab navigation from dashboard (fetchDest === 'document')
+        // AND it's not a subsequent media chunk, AND not a raw data bypass
+        const isGenuineView = (!isInternalDashboard || fetchDest === 'document') && isFirstChunk && !req.query.raw;
+        
+        console.log(`[View Tracking] filename=${filename} | fetchSite=${fetchSite} | fetchDest=${fetchDest} | range=${range} | referer=${referer} | isInternal=${isInternalDashboard} | isFirstChunk=${isFirstChunk} | raw=${!!req.query.raw} => TRACK=${isGenuineView}`);
+        
+        if (isGenuineView) {
+            Asset.findOneAndUpdate({ userId, filename }, { $inc: { views: 1 } }, { new: true })
+                .then(asset => {
+                    if (asset) {
+                        console.log(`[View Tracking] SUCCESS incremented views for ${filename} to ${asset.views}`);
+                        const room = asset.workspaceId ? asset.workspaceId.toString() : asset.userId.toString();
+                        req.app.get('io')?.to(room).emit('ASSET_VIEWED', { _id: asset._id, views: asset.views });
+                    } else {
+                        console.log(`[View Tracking] FAILED to find asset in DB for userId=${userId} filename=${filename}`);
+                    }
+                }).catch(err => console.error(`[View Tracking] DB Error:`, err));
+        }
+        // ----------------------------------------
+
+        // Raw stream request (?raw=true) — skip everything, just stream bytes
         if (req.query.raw) return streamFromGridFS(res, filename, null, userId);
 
         const accept = req.headers['accept'] || '';
@@ -487,7 +527,7 @@ nextApp.prepare().then(async () => {
         const isMediaExt = ['png','jpg','jpeg','gif','webp','svg','avif','ico','mp4','webm','mp3','wav','ogg','css','js','woff','woff2','ttf','eot'].includes(ext);
         const isBinaryExt = BINARY_EXTS.has(ext);
 
-        // All remaining cases: stream directly from GridFS
+        // All remaining cases: stream directly from GridFS (no view tracking)
         if (isBinaryExt || isNativeMedia || dest === 'iframe' || isMediaExt || isMediaDest) {
             return streamFromGridFS(res, filename, null, userId);
         }
@@ -502,6 +542,9 @@ nextApp.prepare().then(async () => {
         const mongoose = require('mongoose');
         const AssetModel = require('./src/models/Asset');
         const { userId, filename } = req.params;
+
+        // Downloads do NOT count as views — the /view/[id] page tracks views explicitly
+
         try {
             const cacheKeyMeta = `cache:asset_meta:${userId}:${filename}`;
             let asset = await getCached(cacheKeyMeta);

@@ -2,14 +2,23 @@
 import DeleteIcon from '@mui/icons-material/Delete';
 import WarningIcon from '@mui/icons-material/Warning';
 
-import React from 'react'
+import React, { useState, useEffect } from 'react'
 import { useConfirmStore } from '../stores/useConfirmStore'
 
 
 const ConfirmModal = () => {
-    const { isOpen, title, message, confirmText, cancelText, isDanger, confirm, cancel } = useConfirmStore()
+    const { isOpen, title, message, confirmText, cancelText, isDanger, typeToConfirmString, confirm, cancel } = useConfirmStore()
+    const [inputValue, setInputValue] = useState('')
+
+    useEffect(() => {
+        if (isOpen) {
+            setInputValue('')
+        }
+    }, [isOpen])
 
     if (!isOpen) return null
+
+    const isConfirmDisabled = typeToConfirmString ? inputValue !== typeToConfirmString : false
 
     return (
         <div className="fm-modal-overlay" style={{ zIndex: 9999 }} onClick={cancel}>
@@ -38,6 +47,29 @@ const ConfirmModal = () => {
                     <p style={{ margin: 0, fontSize: '14px', color: '#4b5563', lineHeight: '1.5' }}>
                         {message}
                     </p>
+
+                    {typeToConfirmString && (
+                        <div style={{ marginTop: '16px' }}>
+                            <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#374151', marginBottom: '8px' }}>
+                                Type <strong>{typeToConfirmString}</strong> to confirm:
+                            </label>
+                            <input 
+                                type="text"
+                                value={inputValue}
+                                onChange={(e) => setInputValue(e.target.value)}
+                                placeholder={typeToConfirmString}
+                                style={{
+                                    width: '100%',
+                                    padding: '10px 12px',
+                                    border: '1px solid #d1d5db',
+                                    borderRadius: '6px',
+                                    fontSize: '14px',
+                                    outline: 'none',
+                                    boxSizing: 'border-box'
+                                }}
+                            />
+                        </div>
+                    )}
                 </div>
 
                 <div style={{ 
@@ -58,12 +90,14 @@ const ConfirmModal = () => {
                     <button 
                         className="fm-btn" 
                         onClick={confirm}
+                        disabled={isConfirmDisabled}
                         style={{ 
-                            background: isDanger ? '#dc2626' : '#247bff', 
+                            background: isDanger ? (isConfirmDisabled ? '#fca5a5' : '#dc2626') : (isConfirmDisabled ? '#93c5fd' : '#247bff'), 
                             color: '#fff', 
                             boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
                             padding: '8px 20px',
-                            fontWeight: 600
+                            fontWeight: 600,
+                            cursor: isConfirmDisabled ? 'not-allowed' : 'pointer'
                         }}
                     >
                         {confirmText}

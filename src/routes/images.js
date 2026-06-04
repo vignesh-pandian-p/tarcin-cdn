@@ -280,6 +280,54 @@ router.get('/', authMiddleware, workspaceAuth('Viewer'), cacheMiddleware(300, (r
     }
 });
 
+// GET /api/images/all — Fetch all assets for analytics (includes files in ALL folders)
+router.get('/all', authMiddleware, workspaceAuth('Viewer'), async (req, res) => {
+    try {
+        const workspaceId = req.query.workspaceId;
+        const filter = { isTrashed: { $ne: true } };
+        
+        if (workspaceId && workspaceId !== 'null' && workspaceId !== 'undefined') {
+            filter.workspaceId = workspaceId;
+        } else {
+            filter.userId = req.user.userId;
+            // Use $in: [null] to match both null AND missing workspaceId fields
+            filter.workspaceId = { $in: [null] };
+        }
+        // NOTE: No folderId filter — this returns ALL files in ALL folders
+        const assets = await Asset.find(filter)
+            .populate('folderId', 'name')   // include folder name for display
+            .sort({ views: -1, createdAt: -1 });
+        res.json({ images: assets });
+    } catch (err) {
+        console.error('Fetch all assets error:', err);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
+// POST /api/images/track-view/:id — Explicitly track a view (called by /view/[id] page)
+router.post('/track-view/:id', authMiddleware, async (req, res) => {
+    try {
+        const asset = await Asset.findById(req.params.id);
+        if (!asset || asset.isTrashed) return res.status(404).json({ message: 'Not found' });
+
+        // Anyone who can access the asset can trigger a view count
+        const updatedAsset = await Asset.findByIdAndUpdate(
+            req.params.id,
+            { $inc: { views: 1 } },
+            { new: true }
+        );
+        if (updatedAsset) {
+            const room = updatedAsset.workspaceId
+                ? updatedAsset.workspaceId.toString()
+                : updatedAsset.userId.toString();
+            req.app.get('io')?.to(room).emit('ASSET_VIEWED', { _id: updatedAsset._id, views: updatedAsset.views });
+        }
+        res.json({ ok: true, views: updatedAsset.views });
+    } catch (err) {
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
 // GET /api/images/asset/:id — Fetch a single asset by ID
 router.get('/asset/:id', authMiddleware, async (req, res) => {
     try {

@@ -43,6 +43,8 @@ import ErrorIcon from '@mui/icons-material/Error';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import CloudIcon from '@mui/icons-material/Cloud';
 import DriveFolderUploadIcon from '@mui/icons-material/DriveFolderUpload';
+import AssessmentIcon from '@mui/icons-material/Assessment';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import React, { useState, useEffect, useMemo, useRef, useCallback, Suspense } from 'react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { createPortal } from 'react-dom'
@@ -222,6 +224,9 @@ const DashboardView = () => {
   const [showFavourites, setShowFavourites] = useState(false)
   const [showTrash, setShowTrash] = useState(false)
   const [showSharedWorkspaces, setShowSharedWorkspaces] = useState(false)
+  const [showAnalytics, setShowAnalytics] = useState(false)
+  const [analyticsTab, setAnalyticsTab] = useState('all')
+  const [analyticsData, setAnalyticsData] = useState([])
   const [favourites, setFavourites] = useState([])
   const [searchQuery, setSearchQuery] = useState('')
 
@@ -377,6 +382,7 @@ const DashboardView = () => {
     setShowSharedWorkspaces(false)
     setShowFavourites(false)
     setShowTrash(false)
+    setShowAnalytics(false)
     await navigateToFolder(null, null)
   }
 
@@ -509,7 +515,9 @@ const DashboardView = () => {
     catch (err) { setModal(p => ({ ...p, error: err.response?.data?.message || 'Failed', loading: false })) }
   }
   const confirmDeleteImage = async (image) => {
-    const ok = await ask({ title: 'Delete Asset?', message: `Move "${image.originalName}" to trash?`, confirmText: 'Delete', isDanger: true })
+    const isTop10 = analyticsData.filter(img => img.views > 0).slice(0, 10).some(img => img._id === image._id);
+    const message = isTop10 ? `WARNING: This is one of your most used assets! Are you sure you want to move "${image.originalName}" to trash?` : `Move "${image.originalName}" to trash?`;
+    const ok = await ask({ title: 'Delete Asset?', message, confirmText: 'Delete', isDanger: true })
     if (ok) { 
       try { 
         await explorerStore.deleteImage(image._id); 
@@ -521,12 +529,10 @@ const DashboardView = () => {
 
   const copyUrl = (asset) => {
     const isConvertible = ['application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.ms-excel','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','text/csv','application/vnd.ms-powerpoint','application/vnd.openxmlformats-officedocument.presentationml.presentation','application/zip','application/x-zip-compressed'].includes(asset?.mimeType)
-    const ext = asset?.originalName?.split('.').pop()?.toLowerCase() || ''
-    const codeExts = new Set(['py','js','ts','jsx','tsx','java','c','cpp','cs','go','rb','php','swift','kt','rs','r','m','h','hpp','lua','pl','scala','sql','sh','bash','zsh','fish','ps1','bat','cmd','yml','yaml','toml','ini','cfg','env','dockerfile','makefile','gradle','cmake','tf','hcl','dart','vue','svelte','html','css','scss','sass','less','xml','json','md','mdx','graphql','proto','asm','s','vb','f90','jl'])
-    const isCode = asset?.type === 'code' || codeExts.has(ext)
+    
     let link = asset?.cdnUrl
-    if (isCode && link) link = link.replace('/cdn/', '/view/')
-    else if (isConvertible) link = `${window.location.origin}/view/${asset._id}`
+    if (isConvertible) link = `${window.location.origin}/view/${asset._id}`
+    
     navigator.clipboard.writeText(link).then(() => { setCopiedId(asset._id); toast.success('URL Copied!'); setTimeout(() => setCopiedId(null), 2500) })
   }
   const getDownloadUrl = (asset) => asset?.cdnUrl?.replace('/cdn/', '/api/download/') || asset?.cdnUrl
@@ -557,7 +563,7 @@ const DashboardView = () => {
     if (asset.type === 'image') return setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'image', url: asset.cdnUrl, title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
     if (asset.type === 'video') return setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'video', url: asset.cdnUrl, title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
     if (asset.type === 'audio') return setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'audio', url: asset.cdnUrl, title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
-    if (asset.mimeType === 'application/pdf') return setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'pdf', url: asset.cdnUrl, title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
+    if (asset.mimeType === 'application/pdf') return setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'pdf', url: asset.cdnUrl + '?raw=true', title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
     if (asset.type === 'document' && textTypes.includes(asset.mimeType)) {
       setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'text', title: asset.originalName, content: 'Loading...', downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext }, loading: true }))
       try { const res = await fetch(asset.cdnUrl); const text = await res.text(); setModal(p => ({ ...p, viewer: { ...p.viewer, content: text }, loading: false })) }
@@ -593,6 +599,17 @@ const DashboardView = () => {
       return
     }
     window.open(asset.cdnUrl, '_blank')
+  }
+
+  const openInNewTab = (asset) => {
+    const ext = asset.originalName?.split('.').pop()?.toLowerCase() || ''
+    const isNativeMedia = ['png','jpg','jpeg','gif','webp','svg','avif','ico','mp4','webm','mp3','wav','ogg','pdf'].includes(ext)
+    
+    if (isNativeMedia) {
+      window.open(asset.cdnUrl, '_blank')
+    } else {
+      window.open(`/view/${asset._id}`, '_blank')
+    }
   }
 
   const handleLogout = () => { authStore.logout() }
@@ -674,14 +691,23 @@ const DashboardView = () => {
   }, [searchQuery])
 
   useEffect(() => {
+    if (showAnalytics) {
+      api.get('/images/all')
+        .then(res => setAnalyticsData(res.data.images || []))
+        .catch(err => console.error('Failed to load analytics', err))
+    }
+  }, [showAnalytics])
+
+  useEffect(() => {
     const token = localStorage.getItem('cdn_token')
     if (!token) return
     const socket = initiateSocketConnection(token)
     const handleNotification = (n) => notificationStore.addNotification(n)
     socket.on('NOTIFICATION_ADDED', handleNotification)
-    const scAC = (a) => explorerStore.handleSocketEvent('ASSET_CREATED', a)
-    const scAU = (a) => explorerStore.handleSocketEvent('ASSET_UPDATED', a)
-    const scAD = (id) => explorerStore.handleSocketEvent('ASSET_DELETED', id)
+    const scAC = (a) => { explorerStore.handleSocketEvent('ASSET_CREATED', a); setAnalyticsData(prev => [...prev, a]); }
+    const scAU = (a) => { explorerStore.handleSocketEvent('ASSET_UPDATED', a); setAnalyticsData(prev => prev.map(img => img._id === a._id ? a : img)); }
+    const scAD = (id) => { explorerStore.handleSocketEvent('ASSET_DELETED', id); setAnalyticsData(prev => prev.filter(img => img._id !== id)); }
+    const scAV = (data) => setAnalyticsData(prev => prev.map(img => img._id === data._id ? { ...img, views: data.views } : img));
     const scFC = (f) => explorerStore.handleSocketEvent('FOLDER_CREATED', f)
     const scFU = (f) => explorerStore.handleSocketEvent('FOLDER_UPDATED', f)
     const scFD = (id) => explorerStore.handleSocketEvent('FOLDER_DELETED', id)
@@ -689,10 +715,10 @@ const DashboardView = () => {
     const scWU = (ws) => workspaceStore.handleSocketEvent('WORKSPACE_UPDATED', ws)
     const scWR = (id) => { const ws = workspaceStore.workspaces.find(w => w._id === id); workspaceStore.handleSocketEvent('WORKSPACE_REMOVED', id); if (ws) toast.error(`Removed from: ${ws.name}`); if (workspaceStore.currentWorkspace?._id === id) handleSelectPersonal() }
     const scWD = (id) => { workspaceStore.handleSocketEvent('WORKSPACE_DELETED', id); toast.error('A workspace was deleted'); if (workspaceStore.currentWorkspace?._id === id) handleSelectPersonal() }
-    socket.on('ASSET_CREATED', scAC); socket.on('ASSET_UPDATED', scAU); socket.on('ASSET_DELETED', scAD)
+    socket.on('ASSET_CREATED', scAC); socket.on('ASSET_UPDATED', scAU); socket.on('ASSET_DELETED', scAD); socket.on('ASSET_VIEWED', scAV)
     socket.on('FOLDER_CREATED', scFC); socket.on('FOLDER_UPDATED', scFU); socket.on('FOLDER_DELETED', scFD)
     socket.on('WORKSPACE_ADDED', scWA); socket.on('WORKSPACE_UPDATED', scWU); socket.on('WORKSPACE_REMOVED', scWR); socket.on('WORKSPACE_DELETED', scWD)
-    return () => { socket.off('ASSET_CREATED', scAC); socket.off('ASSET_UPDATED', scAU); socket.off('ASSET_DELETED', scAD)
+    return () => { socket.off('ASSET_CREATED', scAC); socket.off('ASSET_UPDATED', scAU); socket.off('ASSET_DELETED', scAD); socket.off('ASSET_VIEWED', scAV)
       socket.off('NOTIFICATION_ADDED', handleNotification); socket.off('FOLDER_CREATED', scFC); socket.off('FOLDER_UPDATED', scFU); socket.off('FOLDER_DELETED', scFD); socket.off('WORKSPACE_ADDED', scWA); socket.off('WORKSPACE_UPDATED', scWU); socket.off('WORKSPACE_REMOVED', scWR); socket.off('WORKSPACE_DELETED', scWD); disconnectSocket() }
   }, [])
 
@@ -754,7 +780,7 @@ const DashboardView = () => {
           </div>
 
           {/* Search */}
-          {!showFavourites && !showTrash && !showSharedWorkspaces && (
+          {!showFavourites && !showTrash && !showSharedWorkspaces && !showAnalytics && (
             <div className="tcdn-search-pill">
               <SearchIcon sx={{ fontSize: 18, color: '#475569' }} />
               <input
@@ -827,24 +853,33 @@ const DashboardView = () => {
           {/* Sidebar */}
           <aside className="tcdn-sidebar" onScroll={() => { setActiveCtx(null); setActiveDropdown(null) }}>
 
-            <button className={`tcdn-sidebar-item ${!currentWorkspace && !showFavourites && !showTrash && !showSharedWorkspaces ? 'active' : ''}`} onClick={handleSelectPersonal}>
+            <button className={`tcdn-sidebar-item ${!currentWorkspace && !showFavourites && !showTrash && !showSharedWorkspaces && !showAnalytics ? 'active' : ''}`} onClick={handleSelectPersonal}>
               <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/></svg>
               <span>Personal Drive</span>
             </button>
 
-            <button className={`tcdn-sidebar-item ${showFavourites ? 'active' : ''}`} onClick={() => { setShowFavourites(true); setShowTrash(false); setShowSharedWorkspaces(false) }}>
+            <button className={`tcdn-sidebar-item ${showFavourites ? 'active' : ''}`} onClick={() => { setShowFavourites(true); setShowTrash(false); setShowSharedWorkspaces(false); setShowAnalytics(false) }}>
               <StarIcon sx={{ fontSize: 20 }} />
               <span>Favourites</span>
               {favourites.length > 0 && <span className="tcdn-sidebar-badge">{favourites.length}</span>}
             </button>
             
-            <button className={`tcdn-sidebar-item ${showSharedWorkspaces ? 'active' : ''}`} onClick={() => { setShowSharedWorkspaces(true); setShowFavourites(false); setShowTrash(false) }}>
+            <button className={`tcdn-sidebar-item ${showSharedWorkspaces ? 'active' : ''}`} onClick={() => { setShowSharedWorkspaces(true); setShowFavourites(false); setShowTrash(false); setShowAnalytics(false) }}>
               <GroupIcon sx={{ fontSize: 20 }} />
               <span>Shared Workspaces</span>
               {workspaceStore.workspaces.length > 0 && <span className="tcdn-sidebar-badge">{workspaceStore.workspaces.length}</span>}
             </button>
 
-            <button className={`tcdn-sidebar-item ${showTrash ? 'active' : ''}`} onClick={() => { setShowTrash(true); setShowFavourites(false); setShowSharedWorkspaces(false); trashStore.fetchTrash() }}>
+           
+
+            <button className={`tcdn-sidebar-item ${showAnalytics ? 'active' : ''}`} onClick={() => { 
+                setShowAnalytics(true); setShowTrash(false); setShowFavourites(false); setShowSharedWorkspaces(false);
+            }}>
+              <AssessmentIcon sx={{ fontSize: 20 }} />
+              <span>Analytics</span>
+            </button>
+            
+             <button className={`tcdn-sidebar-item ${showTrash ? 'active' : ''}`} onClick={() => { setShowTrash(true); setShowFavourites(false); setShowSharedWorkspaces(false); setShowAnalytics(false); trashStore.fetchTrash() }}>
               <DeleteIcon sx={{ fontSize: 20 }} />
               <span>Trash</span>
             </button>
@@ -886,6 +921,8 @@ const DashboardView = () => {
                   <span style={{ cursor: 'default', color: '#1e293b', fontWeight: 600 }}>Favourites</span>
                 ) : showTrash ? (
                   <span style={{ cursor: 'default', color: '#1e293b', fontWeight: 600 }}>Trash Bin</span>
+                ) : showAnalytics ? (
+                  <span style={{ cursor: 'default', color: '#1e293b', fontWeight: 600 }}>Analytics</span>
                 ) : (
                   <>
                     {!currentWorkspace ? (
@@ -897,7 +934,7 @@ const DashboardView = () => {
                             <ChevronRightIcon sx={{ fontSize: 12, color: '#475569',  flexShrink: 0  }} />
                             <span
                               style={{ cursor: 'pointer', color: '#2563eb', whiteSpace: 'nowrap' }}
-                              onClick={() => { setShowTrash(false); setShowFavourites(false); navigateToFolder(null, null) }}
+                              onClick={() => { setShowTrash(false); setShowFavourites(false); setShowAnalytics(false); navigateToFolder(null, null) }}
                             >Root</span>
                           </>
                         ) : (
@@ -932,7 +969,7 @@ const DashboardView = () => {
                 )}
               </div>
 
-              {!showFavourites && !showTrash && (
+              {!showFavourites && !showTrash && !showAnalytics && (
                 <div style={{ display: 'flex', gap: '10px', flexShrink: 0, alignItems: 'center' }}>
                   {showSharedWorkspaces ? (
                     <button suppressHydrationWarning className="tcdn-btn-new" onClick={() => { setShowWorkspaceSettings(true); workspaceStore.setCurrentWorkspace(null) }}>
@@ -1105,6 +1142,73 @@ const DashboardView = () => {
                 </div>
               )}
 
+              {/* Analytics View */}
+              {showAnalytics && (
+                <div>
+                  <div className="tcdn-section-header" style={{ paddingTop: '4px', marginBottom: '20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div className="tcdn-section-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        File Analytics
+                    </div>
+                    <div style={{ display: 'flex', gap: '12px' }}>
+                        <button 
+                            onClick={() => setAnalyticsTab('all')}
+                            style={{ padding: '8px 16px', border: analyticsTab === 'all' ? 'none' : '1px solid #e2e8f0', background: analyticsTab === 'all' ? '#2563eb' : '#fff', color: analyticsTab === 'all' ? '#fff' : '#1e293b', borderRadius: '8px', fontSize: '13px', fontWeight: 600, cursor: 'pointer', boxShadow: analyticsTab === 'all' ? '0 2px 6px rgba(37,99,235,0.2)' : 'none', transition: 'all 0.2s' }}
+                        >All Files</button>
+                        <button 
+                            onClick={() => setAnalyticsTab('top10')}
+                            style={{ padding: '8px 16px', border: analyticsTab === 'top10' ? 'none' : '1px solid #e2e8f0', background: analyticsTab === 'top10' ? '#2563eb' : '#fff', color: analyticsTab === 'top10' ? '#fff' : '#1e293b', borderRadius: '8px', fontSize: '13px', fontWeight: 600, cursor: 'pointer', boxShadow: analyticsTab === 'top10' ? '0 2px 6px rgba(37,99,235,0.2)' : 'none', transition: 'all 0.2s' }}
+                        >Top 10</button>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                    {(analyticsTab === 'top10' ? analyticsData.filter(img => img.views > 0).slice(0, 10) : analyticsData).map((image, idx) => {
+                      const maxViews = Math.max(1, ...analyticsData.map(d => d.views || 0));
+                      const percent = ((image.views || 0) / maxViews) * 100;
+                      const folderName = image.folderId?.name || null;
+                      const ext = image.originalName?.split('.').pop()?.toLowerCase() || '';
+                      return (
+                        <div key={image._id + '_' + idx} style={{ background: '#fff', borderRadius: '16px', border: '1px solid #e2e8f0', padding: '16px 24px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', boxShadow: '0 2px 10px rgba(15,23,42,0.03)', transition: 'all 0.25s cubic-bezier(0.4, 0, 0.2, 1)', position: 'relative' }} onClick={()=>openAsset(image)} onMouseOver={e=>{e.currentTarget.style.transform='translateY(-3px)'; e.currentTarget.style.boxShadow='0 12px 24px rgba(15,23,42,0.08)'; e.currentTarget.style.borderColor='#cbd5e1'}} onMouseOut={e=>{e.currentTarget.style.transform='none'; e.currentTarget.style.boxShadow='0 2px 10px rgba(15,23,42,0.03)'; e.currentTarget.style.borderColor='#e2e8f0'}}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '18px', minWidth: 0 }}>
+                            <div style={{ width: '52px', height: '52px', borderRadius: '14px', background: 'linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#2563eb', flexShrink: 0, boxShadow: 'inset 0 2px 4px rgba(255,255,255,0.6)' }}>
+                              <FileIcon size={28} extension={ext} mimeType={image.mimeType} />
+                            </div>
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontWeight: 700, color: '#0f172a', fontSize: '14px', marginBottom: '4px', letterSpacing: '-0.2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '320px' }}>{image.originalName}</div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                {folderName && (
+                                  <span style={{ fontSize: '11.5px', color: '#2563eb', background: '#eff6ff', padding: '2px 8px', borderRadius: '6px', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                    <FolderIcon sx={{ fontSize: 11 }} /> {folderName}
+                                  </span>
+                                )}
+                                {!folderName && (
+                                  <span style={{ fontSize: '11.5px', color: '#94a3b8', fontWeight: 500 }}>Root</span>
+                                )}
+                                <span style={{ fontSize: '11px', color: '#94a3b8' }}>{image.mimeType?.split('/')[1]?.toUpperCase() || 'FILE'}</span>
+                              </div>
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', minWidth: '140px', flexShrink: 0 }}>
+                            <div style={{ fontSize: '22px', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'baseline', gap: '6px', letterSpacing: '-0.5px' }}>
+                              {image.views || 0} <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.8px' }}>Hits</span>
+                            </div>
+                            <div style={{ width: '100%', height: '6px', background: '#f1f5f9', borderRadius: '6px', marginTop: '10px', overflow: 'hidden' }}>
+                              <div style={{ width: `${percent}%`, height: '100%', background: 'linear-gradient(90deg, #60a5fa 0%, #2563eb 100%)', borderRadius: '6px', transition: 'width 0.5s ease-out' }}></div>
+                            </div>
+                          </div>
+                        </div>
+                      )
+                    })}
+                    {(analyticsTab === 'top10' ? analyticsData.filter(img => img.views > 0).slice(0, 10) : analyticsData).length === 0 && (
+                      <div style={{ padding: '48px', textAlign: 'center', color: '#64748b', background: '#fff', borderRadius: '20px', border: '2px dashed #cbd5e1' }}>
+                        <AssessmentIcon sx={{ fontSize: 56, color: '#e2e8f0', marginBottom: '16px' }} />
+                        <div style={{ fontSize: '16px', fontWeight: 600, color: '#475569' }}>No files found to track.</div>
+                        <div style={{ fontSize: '13px', marginTop: '6px' }}>When your files are accessed, their stats will appear here.</div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* Trash View */}
               {showTrash && (
                 <div>
@@ -1112,7 +1216,7 @@ const DashboardView = () => {
                     <div className="tcdn-section-title"><DeleteIcon sx={{ fontSize: 18, color: '#dc2626' }} /> Trash Bin</div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                       {(trashStore.trashedFolders.length > 0 || trashStore.trashedImages.length > 0) && !trashStore.loading && (
-                        <button onClick={async () => { const c = await ask({ title: 'Empty Trash?', message: 'This permanently deletes everything in trash.', confirmText: 'Empty Everything', isDanger: true }); if (c) { try { await trashStore.emptyTrash(); toast.success('Trash emptied') } catch { toast.error('Failed') } } }} style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 14px', background: '#fef2f2', color: '#dc2626', border: '1.5px solid #fecaca', borderRadius: '8px', fontSize: '12px', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>
+                        <button onClick={async () => { const c = await ask({ title: 'Empty Trash?', message: 'This permanently deletes everything in trash.', confirmText: 'Empty Everything', isDanger: true, typeToConfirmString: 'DELETE' }); if (c) { try { await trashStore.emptyTrash(); toast.success('Trash emptied') } catch { toast.error('Failed') } } }} style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 14px', background: '#fef2f2', color: '#dc2626', border: '1.5px solid #fecaca', borderRadius: '8px', fontSize: '12px', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>
                           <DeleteIcon sx={{ fontSize: 12 }} /> Empty Trash
                         </button>
                       )}
@@ -1170,7 +1274,7 @@ const DashboardView = () => {
                               <td style={{ padding: '12px 16px' }}>
                                 <div style={{ display: 'flex', gap: '8px' }}>
                                   <button onClick={async () => { try { await trashStore.restoreItem(image._id, 'image'); toast.success('Restored') } catch { toast.error('Failed') } }} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 12px', borderRadius: '8px', background: '#f0f6ff', border: 'none', color: '#2563eb', cursor: 'pointer', fontSize: '12px', fontWeight: 600, fontFamily: 'inherit' }}><UndoIcon sx={{ fontSize: 13 }} /> Restore</button>
-                                  <button onClick={async () => { const c = await ask({ title: 'Delete Permanently?', message: 'This cannot be undone.', confirmText: 'Delete', isDanger: true }); if (c) { try { await trashStore.permanentDelete(image._id, 'image'); toast.success('Deleted') } catch { toast.error('Failed') } } }} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 12px', borderRadius: '8px', background: '#fef2f2', border: 'none', color: '#dc2626', cursor: 'pointer', fontSize: '12px', fontWeight: 600, fontFamily: 'inherit' }}><DeleteIcon sx={{ fontSize: 13 }} /> Delete</button>
+                                  <button onClick={async () => { const isTop10 = analyticsData.filter(img => img.views > 0).slice(0, 10).some(img => img._id === image._id); const askOptions = { title: 'Delete Permanently?', message: isTop10 ? 'This is a Top 10 most used asset! This cannot be undone.' : 'This cannot be undone.', confirmText: 'Delete', isDanger: true, ...(isTop10 && { typeToConfirmString: 'DELETE' }) }; const c = await ask(askOptions); if (c) { try { await trashStore.permanentDelete(image._id, 'image'); toast.success('Deleted') } catch { toast.error('Failed') } } }} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 12px', borderRadius: '8px', background: '#fef2f2', border: 'none', color: '#dc2626', cursor: 'pointer', fontSize: '12px', fontWeight: 600, fontFamily: 'inherit' }}><DeleteIcon sx={{ fontSize: 13 }} /> Delete</button>
                                 </div>
                               </td>
                             </tr>
@@ -1182,7 +1286,7 @@ const DashboardView = () => {
                 </div>
               )}
 
-              {!showFavourites && !showTrash && !showSharedWorkspaces && explorerStore.loading && (
+              {!showFavourites && !showTrash && !showSharedWorkspaces && !showAnalytics && explorerStore.loading && (
                 <>
                   {viewMode === 'list' ? (
                     <div className="tcdn-skeletons list-view" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -1196,7 +1300,7 @@ const DashboardView = () => {
                 </>
               )}
 
-              {!showFavourites && !showTrash && !showSharedWorkspaces && isEmpty && !searchQuery && (
+              {!showFavourites && !showTrash && !showSharedWorkspaces && !showAnalytics && isEmpty && !searchQuery && (
                 <div className="tcdn-empty">
                   <div className="tcdn-empty-illustration"><img src="/cloud-empty.png" alt="Empty folder" /></div>
                   <h3 className="tcdn-empty-title">This folder is empty</h3>
@@ -1205,7 +1309,7 @@ const DashboardView = () => {
                 </div>
               )}
 
-              {!showFavourites && !showTrash && !showSharedWorkspaces && !explorerStore.loading && searchQuery && sortedFolders.length === 0 && sortedImages.length === 0 && (
+              {!showFavourites && !showTrash && !showSharedWorkspaces && !showAnalytics && !explorerStore.loading && searchQuery && sortedFolders.length === 0 && sortedImages.length === 0 && (
                 <div className="tcdn-empty">
                   <SearchIcon sx={{ fontSize: 48, color: '#4b6492' }} />
                   <h3 className="tcdn-empty-title">No results found</h3>
@@ -1214,7 +1318,7 @@ const DashboardView = () => {
               )}
 
               {/* Grid view */}
-              {!showFavourites && !showTrash && !showSharedWorkspaces && !explorerStore.loading && (sortedFolders.length > 0 || sortedImages.length > 0) && (viewMode === 'small' || viewMode === 'medium' || viewMode === 'large' || viewMode === 'very-large') && (
+              {!showFavourites && !showTrash && !showSharedWorkspaces && !showAnalytics && !explorerStore.loading && (sortedFolders.length > 0 || sortedImages.length > 0) && (viewMode === 'small' || viewMode === 'medium' || viewMode === 'large' || viewMode === 'very-large') && (
                 <>
                   {pagedFolders.length > 0 && (
                     <div className="tcdn-section">
@@ -1272,8 +1376,9 @@ const DashboardView = () => {
                                   ? <div className="tcdn-doc-thumb"><FileIcon size={48} extension={image.originalName?.split('.').pop()} mimeType={image.mimeType} /></div>
                                   : <img src={image.cdnUrl + '?inline=1'} alt={image.originalName} loading="lazy"/>}
                               {image.type==='video'&&<div className="tcdn-video-badge"><MovieIcon sx={{ fontSize: 10 }} /></div>}
-                              <div className="tcdn-thumb-overlay">
-                                <button className="tcdn-overlay-btn" onClick={()=>openAsset(image)}><VisibilityIcon sx={{ fontSize: 16 }} /></button>
+                              <div className="tcdn-thumb-overlay" style={{ gap: '12px' }}>
+                                <button className="tcdn-overlay-btn" onClick={(e) => { e.stopPropagation(); openInNewTab(image) }} title="Open in new tab"><OpenInNewIcon sx={{ fontSize: 16 }} /></button>
+                                <button className="tcdn-overlay-btn" onClick={(e)=>{ e.stopPropagation(); openAsset(image)}} title="Preview"><VisibilityIcon sx={{ fontSize: 16 }} /></button>
                               </div>
                             </div>
                             {!isViewer && (
@@ -1315,7 +1420,7 @@ const DashboardView = () => {
               )}
 
               {/* List view */}
-              {!showFavourites && !showTrash && !showSharedWorkspaces && !explorerStore.loading && (sortedFolders.length > 0 || sortedImages.length > 0) && viewMode === 'list' && (
+              {!showFavourites && !showTrash && !showSharedWorkspaces && !showAnalytics && !explorerStore.loading && (sortedFolders.length > 0 || sortedImages.length > 0) && viewMode === 'list' && (
                 <div className="tcdn-listview">
                   {sortedFolders.map((folder, idx) => (
                     <div key={folder._id + '_' + idx} className="tcdn-list-item" onDoubleClick={()=>navigateToFolder(folder._id,folder.name)}>
@@ -1355,7 +1460,7 @@ const DashboardView = () => {
               )}
 
               {/* Details view */}
-              {!showFavourites && !showTrash && !showSharedWorkspaces && !explorerStore.loading && (sortedFolders.length > 0 || sortedImages.length > 0) && viewMode === 'details' && (
+              {!showFavourites && !showTrash && !showSharedWorkspaces && !showAnalytics && !explorerStore.loading && (sortedFolders.length > 0 || sortedImages.length > 0) && viewMode === 'details' && (
                 <div className="tcdn-table-wrap">
                   <table className="tcdn-table">
                     <thead><tr>
@@ -1387,7 +1492,8 @@ const DashboardView = () => {
                           <td>{formatSize(image.size)}</td><td>{formatDate(image.createdAt)}</td>
                           <td><div className="tcdn-table-url"><span className="tcdn-url-truncate">{image.cdnUrl}</span><button className={`tcdn-copy-url ${copiedId===image._id?'copied':''}`} onClick={()=>copyUrl(image)}>{copiedId===image._id?<CheckIcon sx={{ fontSize: 10 }} />:<LinkIcon sx={{ fontSize: 10 }} />} Copy</button></div></td>
                           <td className="tcdn-table-actions">
-                            <button className="tcdn-icon-btn" onClick={()=>openAsset(image)}><VisibilityIcon sx={{ fontSize: 12 }} /></button>
+                            <button className="tcdn-icon-btn" onClick={(e) => { e.stopPropagation(); openInNewTab(image) }} title="Open in new tab"><OpenInNewIcon sx={{ fontSize: 14 }} /></button>
+                            <button className="tcdn-icon-btn" onClick={(e)=>{ e.stopPropagation(); openAsset(image)}} title="Preview"><VisibilityIcon sx={{ fontSize: 14 }} /></button>
                             {!isViewer&&<>
                               <button className="tcdn-icon-btn" onClick={()=>openRenameImage(image)}><EditIcon sx={{ fontSize: 12 }} /></button>
                               <button className="tcdn-icon-btn" onClick={()=>openMoveImage(image)}><FolderIcon sx={{ fontSize: 12 }} /></button>

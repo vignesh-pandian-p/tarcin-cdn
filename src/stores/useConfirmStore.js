@@ -7,10 +7,11 @@ export const useConfirmStore = create((set) => ({
     confirmText: 'Confirm',
     cancelText: 'Cancel',
     isDanger: false,
+    typeToConfirmString: null,
     resolve: null,
 
     
-    ask: ({ title, message, confirmText, cancelText, isDanger }) => {
+    ask: ({ title, message, confirmText, cancelText, isDanger, typeToConfirmString }) => {
         return new Promise((resolve) => {
             set({
                 isOpen: true,
@@ -19,6 +20,7 @@ export const useConfirmStore = create((set) => ({
                 confirmText: confirmText || 'Confirm',
                 cancelText: cancelText || 'Cancel',
                 isDanger: isDanger || false,
+                typeToConfirmString: typeToConfirmString || null,
                 resolve
             })
         })
