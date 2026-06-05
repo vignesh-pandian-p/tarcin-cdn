@@ -13,6 +13,7 @@ export const useExplorerStore = create((set, get) => ({
     images: [],
     loading: false,
     error: '',
+    activeRequestId: 0,
 
     
     allFolders: [],
@@ -89,7 +90,8 @@ export const useExplorerStore = create((set, get) => ({
     },
 
     fetchContents: async (searchOptions = '') => {
-        set({ loading: true, error: '' })
+        const requestId = get().activeRequestId + 1
+        set({ loading: true, error: '', activeRequestId: requestId })
         try {
             const fid = get().currentFolderId
             const wId = useWorkspaceStore.getState().currentWorkspace?._id || 'null'
@@ -106,10 +108,11 @@ export const useExplorerStore = create((set, get) => ({
                 if (searchOptions.type && searchOptions.type !== 'Any') params.type = searchOptions.type;
                 if (searchOptions.location && searchOptions.location !== 'Anywhere') params.location = searchOptions.location;
                 if (searchOptions.dateModified && searchOptions.dateModified !== 'Any time') params.dateModified = searchOptions.dateModified;
+                if (searchOptions.contentQuery?.trim()) params.contentQuery = searchOptions.contentQuery.trim();
                 if (searchOptions.favouriteIds) params.favouriteIds = searchOptions.favouriteIds;
                 if (searchOptions.recent) params.recent = 'true';
-                
-                if (params.search || params.type || params.location || params.dateModified || params.recent) {
+
+                if (params.search || params.type || params.location || params.dateModified || params.contentQuery || params.recent) {
                     isAdvanced = true;
                 }
             }
@@ -123,12 +126,16 @@ export const useExplorerStore = create((set, get) => ({
                 api.get('/folders', { params }),
                 api.get('/images', { params }),
             ])
+            if (get().activeRequestId !== requestId) return
             set({ folders: fRes.data.folders, images: iRes.data.images })
         } catch (err) {
+            if (get().activeRequestId !== requestId) return
             set({ error: 'Failed to load contents' })
             console.error(err)
         } finally {
-            set({ loading: false })
+            if (get().activeRequestId === requestId) {
+                set({ loading: false })
+            }
         }
     },
 

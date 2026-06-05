@@ -17,6 +17,28 @@ const router = express.Router();
 // All admin routes require auth + admin role
 router.use(authMiddleware, adminMiddleware);
 
+async function notifyAdminsAboutStorageReview({ io, type, title, message, metadata, storageRequest }) {
+    const admins = await User.find({ role: 'admin' }, 'userId');
+    const notifications = await Promise.all(
+        admins.map((admin) => Notification.create({
+            userId: admin.userId,
+            title,
+            message,
+            type,
+            metadata
+        }))
+    );
+
+    if (io) {
+        for (const notif of notifications) {
+            io.to(notif.userId).emit('NOTIFICATION_ADDED', notif);
+            if (storageRequest) {
+                io.to(notif.userId).emit('STORAGE_REQUEST_UPDATED', storageRequest);
+            }
+        }
+    }
+}
+
 // ─── GET /api/admin/logs — fetch activity logs ───────────────────────────────
 router.get('/logs', async (req, res) => {
     try {
@@ -370,7 +392,12 @@ router.post('/storage-requests/:id/approve', async (req, res) => {
         }
 
         const approvedMB = req.body.approvedMB ? Number(req.body.approvedMB) : storageReq.requestedQuotaMB;
-        
+        const reviewer = req.user?.username || req.user?.userId || 'admin';
+
+        if (!Number.isInteger(approvedMB) || approvedMB <= 0) {
+            return res.status(400).json({ message: 'Approved quota must be a valid positive integer in MB.' });
+        }
+
         user.quotaBytes += approvedMB * 1024 * 1024;
         await user.save();
 
@@ -381,18 +408,42 @@ router.post('/storage-requests/:id/approve', async (req, res) => {
         await storageReq.save();
 
         const io = req.app.get('io');
-        
+        const adminMessage = `${user.username}'s storage request was approved.\n\nRequested Quota: ${storageReq.requestedQuotaMB} MB\nApproved Quota: ${approvedMB} MB\nReviewed By: ${reviewer}\nReviewed On: ${storageReq.reviewedAt.toLocaleString()}`;
+
         // Notify the user of approval
         const userNotif = await Notification.create({
             userId: user.userId,
             title: 'Storage Request Approved',
             message: `Your storage increase request has been approved.\n\nRequested Quota: ${storageReq.requestedQuotaMB} MB\nApproved Quota: ${approvedMB} MB\nApproved On: ${storageReq.reviewedAt.toLocaleString()}\n\nYour storage quota has been updated successfully.`,
             type: 'STORAGE_APPROVED',
-            metadata: { 
+            metadata: {
                 storageRequestId: storageReq._id,
-                requestedMB: storageReq.requestedQuotaMB, 
-                approvedMB 
+                currentQuotaMB: storageReq.currentQuotaMB,
+                requestedMB: storageReq.requestedQuotaMB,
+                approvedMB,
+                requestedAt: storageReq.createdAt,
+                reviewedAt: storageReq.reviewedAt,
+                status: storageReq.status
             }
+        });
+
+        await notifyAdminsAboutStorageReview({
+            io,
+            type: 'STORAGE_APPROVED',
+            title: 'Storage Request Approved',
+            message: adminMessage,
+            metadata: {
+                storageRequestId: storageReq._id,
+                user: user.username,
+                currentQuotaMB: storageReq.currentQuotaMB,
+                requestedMB: storageReq.requestedQuotaMB,
+                approvedMB,
+                requestedAt: storageReq.createdAt,
+                reviewedAt: storageReq.reviewedAt,
+                reviewedBy: reviewer,
+                status: storageReq.status
+            },
+            storageRequest: storageReq
         });
 
         if (io) {
@@ -411,7 +462,6 @@ router.post('/storage-requests/:id/approve', async (req, res) => {
 // ─── POST /api/admin/storage-requests/:id/reject ───────────────────────────────
 router.post('/storage-requests/:id/reject', async (req, res) => {
     try {
-        const { adminRemarks } = req.body;
         const storageReq = await StorageRequest.findById(req.params.id);
         if (!storageReq) {
             return res.status(404).json({ message: 'Storage request not found.' });
@@ -421,14 +471,15 @@ router.post('/storage-requests/:id/reject', async (req, res) => {
         }
 
         storageReq.status = 'Rejected';
-        storageReq.adminRemarks = adminRemarks || '';
         storageReq.reviewedAt = new Date();
         storageReq.reviewedBy = req.user?.userId || 'admin';
         await storageReq.save();
 
         const user = await User.findOne({ userId: storageReq.userId });
         const io = req.app.get('io');
-        
+        const reviewer = req.user?.username || req.user?.userId || 'admin';
+        const adminMessage = `${storageReq.username}'s storage request was rejected.\n\nRequested Quota: ${storageReq.requestedQuotaMB} MB\nReviewed By: ${reviewer}\nReviewed On: ${storageReq.reviewedAt.toLocaleString()}`;
+
         if (user) {
             // Notify the user of denial
             const userNotif = await Notification.create({
@@ -436,9 +487,13 @@ router.post('/storage-requests/:id/reject', async (req, res) => {
                 title: 'Storage Request Denied',
                 message: `We regret to inform you that your storage increase request has been denied.\n\nRequested Quota: ${storageReq.requestedQuotaMB} MB\n\nFor further clarification, please contact your administrator.\n\nDate: ${storageReq.reviewedAt.toLocaleString()}`,
                 type: 'STORAGE_REJECTED',
-                metadata: { 
+                metadata: {
                     storageRequestId: storageReq._id,
-                    requestedMB: storageReq.requestedQuotaMB 
+                    currentQuotaMB: storageReq.currentQuotaMB,
+                    requestedMB: storageReq.requestedQuotaMB,
+                    requestedAt: storageReq.createdAt,
+                    reviewedAt: storageReq.reviewedAt,
+                    status: storageReq.status
                 }
             });
 
@@ -447,6 +502,24 @@ router.post('/storage-requests/:id/reject', async (req, res) => {
                 io.to(user.userId).emit('STORAGE_REQUEST_UPDATED', storageReq);
             }
         }
+
+        await notifyAdminsAboutStorageReview({
+            io,
+            type: 'STORAGE_REJECTED',
+            title: 'Storage Request Rejected',
+            message: adminMessage,
+            metadata: {
+                storageRequestId: storageReq._id,
+                user: storageReq.username,
+                currentQuotaMB: storageReq.currentQuotaMB,
+                requestedMB: storageReq.requestedQuotaMB,
+                requestedAt: storageReq.createdAt,
+                reviewedAt: storageReq.reviewedAt,
+                reviewedBy: reviewer,
+                status: storageReq.status
+            },
+            storageRequest: storageReq
+        });
 
         res.json({ message: 'Storage request rejected.', request: storageReq });
     } catch (err) {

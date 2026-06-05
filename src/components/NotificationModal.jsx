@@ -1,7 +1,5 @@
-import React, { useState, useMemo, useEffect } from 'react'
+import React, { useState, useMemo } from 'react'
 import Link from 'next/link'
-import api from '../api/axios'
-import { toast } from 'react-hot-toast'
 
 import { useNotificationStore } from '../stores/useNotificationStore'
 
@@ -18,6 +16,9 @@ import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import EditIcon from '@mui/icons-material/Edit';
 import PersonRemoveIcon from '@mui/icons-material/PersonRemove';
 import FolderDeleteIcon from '@mui/icons-material/DeleteForever'; // No exact FolderDelete in standard, DeleteForever is good
+import CloudUploadIcon from '@mui/icons-material/CloudUpload';
+import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import CancelIcon from '@mui/icons-material/Cancel';
 function timeAgo(dateString) {
   const date = new Date(dateString)
   const now = new Date()
@@ -58,11 +59,15 @@ const TYPE_CONFIG = {
   'WORKSPACE_DELETED': { icon: FolderDeleteIcon, color: '#dc2626', bg: '#fef2f2' },
   'MEMBER_ADDED': { icon: PersonAddIcon, color: '#16a34a', bg: '#dcfce7' },
   'MEMBER_REMOVED': { icon: PersonRemoveIcon, color: '#dc2626', bg: '#fef2f2' },
-  'ROLE_UPDATED': { icon: GroupIcon, color: '#2563eb', bg: '#f0f6ff' }
+  'ROLE_UPDATED': { icon: GroupIcon, color: '#2563eb', bg: '#f0f6ff' },
+  'STORAGE_REQUEST_SUBMITTED': { icon: CloudUploadIcon, color: '#2563eb', bg: '#dbeafe' },
+  'STORAGE_APPROVED': { icon: CheckCircleIcon, color: '#16a34a', bg: '#dcfce7' },
+  'STORAGE_REJECTED': { icon: CancelIcon, color: '#dc2626', bg: '#fee2e2' },
+  'SYSTEM': { icon: NotificationsIcon, color: '#7c3aed', bg: '#ede9fe' }
 }
 
 export default function NotificationModal({ onClose }) {
-  const { notifications, markAsRead, markAllAsRead, deleteNotification, updateNotification } = useNotificationStore()
+  const { notifications, markAsRead, markAllAsRead, deleteNotification } = useNotificationStore()
   const [tab, setTab] = useState('Unread')
   const [search, setSearch] = useState('')
   const [selectedId, setSelectedId] = useState(null)
@@ -71,9 +76,6 @@ export default function NotificationModal({ onClose }) {
     notifications.find(n => n._id === selectedId),
     [notifications, selectedId]
   )
-
-  useEffect(() => {
-  }, [selectedId, selectedNotification])
 
   const filtered = useMemo(() => {
     let res = notifications
@@ -338,6 +340,42 @@ export default function NotificationModal({ onClose }) {
                       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', fontSize: '13px' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#64748b', width: '120px', flexShrink: 0 }}><PersonAddIcon sx={{ fontSize: 14 }} /> Role</div>
                         <div style={{ textAlign: 'right' }}><span style={{ background: '#dcfce7', color: '#16a34a', padding: '2px 6px', borderRadius: '4px', fontWeight: 600 }}>{n.metadata.role}</span></div>
+                      </div>
+                    )}
+                    {typeof n.metadata?.currentQuotaMB === 'number' && (
+                      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', fontSize: '13px' }}>
+                        <div style={{ color: '#64748b', width: '120px', flexShrink: 0 }}>Current Quota</div>
+                        <div style={{ color: '#1e293b', fontWeight: 600, textAlign: 'right' }}>{n.metadata.currentQuotaMB} MB</div>
+                      </div>
+                    )}
+                    {typeof n.metadata?.requestedMB === 'number' && (
+                      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', fontSize: '13px' }}>
+                        <div style={{ color: '#64748b', width: '120px', flexShrink: 0 }}>Requested</div>
+                        <div style={{ color: '#1e293b', fontWeight: 600, textAlign: 'right' }}>{n.metadata.requestedMB} MB</div>
+                      </div>
+                    )}
+                    {typeof n.metadata?.approvedMB === 'number' && (
+                      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', fontSize: '13px' }}>
+                        <div style={{ color: '#64748b', width: '120px', flexShrink: 0 }}>Approved</div>
+                        <div style={{ color: '#1e293b', fontWeight: 600, textAlign: 'right' }}>{n.metadata.approvedMB} MB</div>
+                      </div>
+                    )}
+                    {n.metadata?.status && (
+                      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', fontSize: '13px' }}>
+                        <div style={{ color: '#64748b', width: '120px', flexShrink: 0 }}>Status</div>
+                        <div style={{ color: '#1e293b', fontWeight: 600, textAlign: 'right' }}>{n.metadata.status}</div>
+                      </div>
+                    )}
+                    {n.metadata?.requestedAt && (
+                      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', fontSize: '13px' }}>
+                        <div style={{ color: '#64748b', width: '120px', flexShrink: 0 }}>Requested On</div>
+                        <div style={{ color: '#1e293b', fontWeight: 500, textAlign: 'right' }}>{formatDate(n.metadata.requestedAt)}</div>
+                      </div>
+                    )}
+                    {n.metadata?.reviewedAt && (
+                      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', fontSize: '13px' }}>
+                        <div style={{ color: '#64748b', width: '120px', flexShrink: 0 }}>Reviewed On</div>
+                        <div style={{ color: '#1e293b', fontWeight: 500, textAlign: 'right' }}>{formatDate(n.metadata.reviewedAt)}</div>
                       </div>
                     )}
                     <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', fontSize: '13px' }}>

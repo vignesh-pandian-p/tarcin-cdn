@@ -12,6 +12,10 @@ const roleHierarchy = { 'Owner': 4, 'Admin': 3, 'Member': 2, 'Viewer': 1 };
 
 const router = express.Router();
 
+function escapeRegex(value = '') {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 // Helper: Recursively soft delete all subfolders and their assets
 async function softDeleteFolderCascade(folderId, userFilterId) {
     const childFilter = { parentId: folderId };
@@ -103,8 +107,9 @@ router.get('/', authMiddleware, workspaceAuth('Viewer'), cacheMiddleware(300, (r
     const location = req.query.location || '';
     const dateModified = req.query.dateModified || '';
     const favouriteIds = req.query.favouriteIds || '';
-    
-    const key = `cache:folders:${scope}:${parentId}:${searchQuery}:${type}:${location}:${dateModified}:${favouriteIds}`;
+    const contentQuery = req.query.contentQuery || '';
+
+    const key = `cache:folders:${scope}:${parentId}:${searchQuery}:${type}:${location}:${dateModified}:${favouriteIds}:${contentQuery}`;
     
     // Track this key in a set for easy bulk invalidation later
     trackKeyInSet(`keys:folders:${scope}`, key, 300);
@@ -118,9 +123,11 @@ router.get('/', authMiddleware, workspaceAuth('Viewer'), cacheMiddleware(300, (r
         const location = req.query.location;
         const dateModified = req.query.dateModified;
         const favouriteIds = req.query.favouriteIds;
+        const contentQuery = req.query.contentQuery;
+        const normalizedLocation = location === 'Trash' ? 'In bin' : location;
 
-        // If a specific file type is requested, don't return folders
-        if (type && type !== 'Any' && type !== 'Folders') {
+        // Folders do not have file contents, so content search only applies to files.
+        if ((type && type !== 'Any' && type !== 'Folders') || contentQuery?.trim()) {
             return res.json({ folders: [] });
         }
 
@@ -128,9 +135,9 @@ router.get('/', authMiddleware, workspaceAuth('Viewer'), cacheMiddleware(300, (r
             isTrashed: { $ne: true }
         };
 
-        if (location === 'In bin') {
+        if (normalizedLocation === 'In bin') {
             filter.isTrashed = true;
-        } else if (location === 'Favourites' && favouriteIds) {
+        } else if (normalizedLocation === 'Favourites' && favouriteIds) {
             filter._id = { $in: favouriteIds.split(',') };
         }
 
@@ -145,11 +152,11 @@ router.get('/', authMiddleware, workspaceAuth('Viewer'), cacheMiddleware(300, (r
         }
 
         const searchQuery = req.query.search;
-        const isAdvancedSearch = (searchQuery) || (type && type !== 'Any') || (location && location !== 'Anywhere') || (dateModified && dateModified !== 'Any time');
+        const isAdvancedSearch = (searchQuery) || (type && type !== 'Any') || (normalizedLocation && normalizedLocation !== 'Anywhere') || (dateModified && dateModified !== 'Any time');
 
         if (isAdvancedSearch) {
             if (searchQuery) {
-                filter.name = { $regex: searchQuery, $options: 'i' };
+                filter.name = { $regex: escapeRegex(searchQuery), $options: 'i' };
             }
         } else {
             filter.parentId = parentId === 'null' || !parentId ? null : parentId;

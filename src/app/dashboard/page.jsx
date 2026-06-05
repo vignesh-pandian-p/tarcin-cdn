@@ -100,6 +100,13 @@ import api from '../../api/axios'
 import { initiateSocketConnection, disconnectSocket, joinRoom, leaveRoom } from '../../api/socket'
 import { API_BASE_URL } from '../../config/env'
 
+const DEFAULT_ADVANCED_FILTERS = Object.freeze({
+  type: 'Any',
+  location: 'Anywhere',
+  dateModified: 'Any time',
+  contentQuery: '',
+})
+
 
 
 // Pagination counts are dynamic based on sidebarOpen state (see Dashboard component)
@@ -120,6 +127,36 @@ function formatDate(d) {
   if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`
   if (diff < 604800) return `${Math.floor(diff / 86400)}d ago`
   return new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+}
+
+function useSmoothLoading(isLoading, options = {}) {
+  const { delay = 140, minDuration = 180 } = options
+  const [visible, setVisible] = useState(false)
+  const shownAtRef = useRef(0)
+
+  useEffect(() => {
+    let delayTimer
+    let hideTimer
+
+    if (isLoading) {
+      delayTimer = window.setTimeout(() => {
+        shownAtRef.current = Date.now()
+        setVisible(true)
+      }, delay)
+    } else if (visible) {
+      const elapsed = Date.now() - shownAtRef.current
+      hideTimer = window.setTimeout(() => {
+        setVisible(false)
+      }, Math.max(minDuration - elapsed, 0))
+    }
+
+    return () => {
+      if (delayTimer) window.clearTimeout(delayTimer)
+      if (hideTimer) window.clearTimeout(hideTimer)
+    }
+  }, [delay, isLoading, minDuration, visible])
+
+  return visible
 }
 
 function Pagination({ current, total, onChange }) {
@@ -215,7 +252,7 @@ const DashboardView = () => {
   const explorerStore = useExplorerStore(useShallow(state => ({ folders: state.folders, images: state.images, breadcrumb: state.breadcrumb, currentFolderId: state.currentFolderId, loading: state.loading, navigateTo: state.navigateTo, uploadImage: state.uploadImage, fetchContents: state.fetchContents, createFolder: state.createFolder, renameFolder: state.renameFolder, deleteFolder: state.deleteFolder, renameImage: state.renameImage, moveImage: state.moveImage, deleteImage: state.deleteImage, fetchAllFolders: state.fetchAllFolders, resolvePath: state.resolvePath, handleSocketEvent: state.handleSocketEvent, allFolders: state.allFolders })))
   const workspaceStore = useWorkspaceStore(useShallow(state => ({ workspaces: state.workspaces, currentWorkspace: state.currentWorkspace, setCurrentWorkspace: state.setCurrentWorkspace, fetchWorkspaces: state.fetchWorkspaces, handleSocketEvent: state.handleSocketEvent })))
   const ask = useConfirmStore(state => state.ask)
-  const trashStore = useTrashStore(useShallow(state => ({ trashedFolders: state.trashedFolders, trashedImages: state.trashedImages, loading: state.loading, fetchTrash: state.fetchTrash, emptyTrash: state.emptyTrash, restoreItem: state.restoreItem, permanentDelete: state.permanentDelete })))
+  const trashStore = useTrashStore(useShallow(state => ({ trashedFolders: state.trashedFolders, trashedImages: state.trashedImages, loading: state.loading, fetchTrash: state.fetchTrash, emptyTrash: state.emptyTrash, restoreItem: state.restoreItem, permanentDelete: state.permanentDelete, bulkRestoreItems: state.bulkRestoreItems, bulkPermanentDelete: state.bulkPermanentDelete })))
   const notificationStore = useNotificationStore(useShallow(state => ({ notifications: state.notifications, fetchNotifications: state.fetchNotifications, addNotification: state.addNotification })))
   const [showNotifications, setShowNotifications] = useState(false)
 
@@ -249,6 +286,7 @@ const DashboardView = () => {
   const [activeCtx, setActiveCtx] = useState(null) // item _id for context menus
   const [showProfileDD, setShowProfileDD] = useState(false)
   const [showWorkspaceSettings, setShowWorkspaceSettings] = useState(false)
+  const [workspaceSettingsInitialTab, setWorkspaceSettingsInitialTab] = useState('general')
   const [showFavourites, setShowFavourites] = useState(false)
   const [showRecent, setShowRecent] = useState(false)
   const [showTrash, setShowTrash] = useState(false)
@@ -267,7 +305,7 @@ const DashboardView = () => {
   const [workspaceSearch, setWorkspaceSearch] = useState('');
   const [searchHistory, setSearchHistory] = useState([])
   const [isSearchFocused, setIsSearchFocused] = useState(false)
-  const [advancedFilters, setAdvancedFilters] = useState({ type: 'Any', location: 'Anywhere', dateModified: 'Any time' })
+  const [advancedFilters, setAdvancedFilters] = useState({ ...DEFAULT_ADVANCED_FILTERS })
   const [isAdvancedSearchOpen, setIsAdvancedSearchOpen] = useState(false)
 
   // ── API Tokens ───────────────────────────────────────────────────────────────
@@ -292,17 +330,32 @@ const DashboardView = () => {
   // ── Upload ───────────────────────────────────────────────────────────────────
   const fileInputRef = useRef(null)
   const folderInputRef = useRef(null)
+  const skipNextPathResolveRef = useRef(false)
   const [isDragging, setIsDragging] = useState(false)
   const [uploading, setUploading] = useState(false)
-  const [storageModal, setStorageModal] = useState({ isOpen: false, amountMB: 100, reason: '' })
+  const [storageModal, setStorageModal] = useState({ isOpen: false, amountMB: 100 })
   const [isRequestingStorage, setIsRequestingStorage] = useState(false)
   const [adminStorageAction, setAdminStorageAction] = useState({ reqId: null, action: null })
   const [adminStorageQuota, setAdminStorageQuota] = useState('')
-  const [adminStorageRemarks, setAdminStorageRemarks] = useState('')
   const [adminStorageProcessing, setAdminStorageProcessing] = useState(false)
   const [uploadLabel, setUploadLabel] = useState('')
   const [uploadPercent, setUploadPercent] = useState(0)
   const [copiedId, setCopiedId] = useState(null)
+  const [selectedTrashKeys, setSelectedTrashKeys] = useState([])
+  const [trashBulkProcessing, setTrashBulkProcessing] = useState(false)
+
+  const openWorkspaceSettingsModal = useCallback((tab = 'general') => {
+    setWorkspaceSettingsInitialTab(tab)
+    setShowWorkspaceSettings(true)
+  }, [])
+
+  const openStorageRequestModal = useCallback(() => {
+    setStorageModal({ isOpen: true, amountMB: 100 })
+  }, [])
+
+  const closeStorageRequestModal = useCallback(() => {
+    setStorageModal({ isOpen: false, amountMB: 100 })
+  }, [])
 
   // ── Modals ───────────────────────────────────────────────────────────────────
   const [modal, setModal] = useState({
@@ -423,6 +476,31 @@ const DashboardView = () => {
     return images.filter(i => (i.originalName||'').toLowerCase().includes(lower) || (i.name||'').toLowerCase().includes(lower));
   }, [trashStore?.trashedImages, trashSearch]);
 
+  const trashItemLookup = useMemo(() => {
+    const lookup = new Map()
+    ;(trashStore?.trashedFolders || []).forEach(folder => {
+      lookup.set(`folder:${folder._id}`, { id: folder._id, type: 'folder', label: folder.name })
+    })
+    ;(trashStore?.trashedImages || []).forEach(image => {
+      lookup.set(`image:${image._id}`, { id: image._id, type: 'image', label: image.originalName })
+    })
+    return lookup
+  }, [trashStore?.trashedFolders, trashStore?.trashedImages])
+
+  const visibleTrashKeys = useMemo(() => ([
+    ...filteredTrashFolders.map(folder => `folder:${folder._id}`),
+    ...filteredTrashImages.map(image => `image:${image._id}`)
+  ]), [filteredTrashFolders, filteredTrashImages])
+
+  const selectedTrashItems = useMemo(() => (
+    selectedTrashKeys
+      .map(key => trashItemLookup.get(key))
+      .filter(Boolean)
+  ), [selectedTrashKeys, trashItemLookup])
+
+  const allVisibleTrashSelected = visibleTrashKeys.length > 0 && visibleTrashKeys.every(key => selectedTrashKeys.includes(key))
+  const someVisibleTrashSelected = visibleTrashKeys.some(key => selectedTrashKeys.includes(key))
+
   const filteredSharedWorkspaces = useMemo(() => {
     const wses = workspaceStore?.workspaces || [];
     if (!workspaceSearch) return wses;
@@ -433,6 +511,22 @@ const DashboardView = () => {
 
   const sortedFolders = useMemo(() => sortItems(filteredFolders, sortBy === 'size' ? 'name' : sortBy), [sortItems, filteredFolders, sortBy])
   const sortedImages = useMemo(() => sortItems(filteredImages, sortBy), [sortItems, filteredImages, sortBy])
+  const hasAdvancedSearch = Boolean(
+    searchQuery.trim() ||
+    advancedFilters.type !== DEFAULT_ADVANCED_FILTERS.type ||
+    advancedFilters.location !== DEFAULT_ADVANCED_FILTERS.location ||
+    advancedFilters.dateModified !== DEFAULT_ADVANCED_FILTERS.dateModified ||
+    advancedFilters.contentQuery?.trim()
+  )
+  const searchSummaryLabel = searchQuery.trim() || advancedFilters.contentQuery?.trim() || 'Advanced Search'
+  const showAdvancedSearchTrigger = !currentWorkspace && !showSharedWorkspaces && !showTrash && !showFavourites && !showAnalytics && !showRecent && !showStorageRequests
+  const isExplorerView = !showRecent && !showFavourites && !showTrash && !showSharedWorkspaces && !showAnalytics && !showStorageRequests
+  const recentGroups = useMemo(() => categorizeRecentFiles(explorerStore.images), [explorerStore.images])
+  const hasExplorerItems = sortedFolders.length > 0 || sortedImages.length > 0
+  const showExplorerSkeleton = useSmoothLoading(isExplorerView && explorerStore.loading)
+  const showRecentSkeleton = useSmoothLoading(showRecent && explorerStore.loading)
+  const showTrashSkeleton = useSmoothLoading(showTrash && trashStore.loading)
+  const showExplorerLoadingMask = isExplorerView && explorerStore.loading && hasExplorerItems && !showExplorerSkeleton
 
   const folderTotalPages = Math.ceil(sortedFolders.length / FOLDERS_PER_PAGE) || 1
   const fileTotalPages = Math.ceil(sortedImages.length / FILES_PER_PAGE) || 1
@@ -454,12 +548,13 @@ const DashboardView = () => {
   }
   const navigateToFolder = async (folderId, folderName) => {
     const nextBreadcrumb = await explorerStore.navigateTo(folderId, folderName)
+    skipNextPathResolveRef.current = true
     router.push(buildDashboardPath(nextBreadcrumb))
-    setFolderPage(1); setFilePage(1); setSearchQuery(''); setAdvancedFilters({ type: 'Any', location: 'Anywhere', dateModified: 'Any time' });
+    setFolderPage(1); setFilePage(1); setSearchQuery(''); setAdvancedFilters({ ...DEFAULT_ADVANCED_FILTERS });
   }
 
   
-  const categorizeRecentFiles = (files) => {
+  function categorizeRecentFiles(files) {
     const groups = {
       'Today': [],
       'Yesterday': [],
@@ -501,7 +596,7 @@ const DashboardView = () => {
     });
 
     return Object.entries(groups).filter(([_, arr]) => arr.length > 0);
-  };
+  }
 
   const closeModals = () => setModal({
     newFolder: false, renameFolder: false, renameImage: false, moveImage: false, moveFolder: false,
@@ -542,6 +637,67 @@ const DashboardView = () => {
     setShowStorageRequests(false)
     workspaceStore.setCurrentWorkspace(null)
     await navigateToFolder(null, null)
+  }
+
+  const toggleTrashSelection = (itemType, itemId) => {
+    const key = `${itemType}:${itemId}`
+    setSelectedTrashKeys(prev => prev.includes(key) ? prev.filter(value => value !== key) : [...prev, key])
+  }
+
+  const toggleAllVisibleTrashSelection = () => {
+    setSelectedTrashKeys(prev => {
+      if (allVisibleTrashSelected) {
+        return prev.filter(key => !visibleTrashKeys.includes(key))
+      }
+
+      return [...new Set([...prev, ...visibleTrashKeys])]
+    })
+  }
+
+  const clearTrashSelection = () => setSelectedTrashKeys([])
+
+  const handleBulkRestoreTrash = async () => {
+    if (!selectedTrashItems.length) return
+
+    setTrashBulkProcessing(true)
+    try {
+      await trashStore.bulkRestoreItems(selectedTrashItems)
+      toast.success(`${selectedTrashItems.length} item${selectedTrashItems.length === 1 ? '' : 's'} restored`)
+      clearTrashSelection()
+    } catch {
+      toast.error('Failed to restore selected items')
+    } finally {
+      setTrashBulkProcessing(false)
+    }
+  }
+
+  const handleBulkDeleteTrash = async () => {
+    if (!selectedTrashItems.length) return
+
+    const top10Ids = analyticsData.filter(img => img.views > 0).slice(0, 10).map(img => img._id)
+    const containsTopAsset = selectedTrashItems.some(item => item.type === 'image' && top10Ids.includes(item.id))
+    const confirmed = await ask({
+      title: `Delete ${selectedTrashItems.length} item${selectedTrashItems.length === 1 ? '' : 's'} permanently?`,
+      message: containsTopAsset
+        ? 'Your selection includes a Top 10 most used asset. This action cannot be undone.'
+        : 'These selected items will be permanently deleted and cannot be restored.',
+      confirmText: 'Delete Selected',
+      isDanger: true,
+      ...(containsTopAsset && { typeToConfirmString: 'DELETE' })
+    })
+
+    if (!confirmed) return
+
+    setTrashBulkProcessing(true)
+    try {
+      await trashStore.bulkPermanentDelete(selectedTrashItems)
+      toast.success(`${selectedTrashItems.length} item${selectedTrashItems.length === 1 ? '' : 's'} deleted`)
+      clearTrashSelection()
+    } catch {
+      toast.error('Failed to delete selected items')
+    } finally {
+      setTrashBulkProcessing(false)
+    }
   }
 
   // ── Move Folder ───────────────────────────────────────────────────────────────
@@ -696,9 +852,9 @@ const DashboardView = () => {
     }
     setIsRequestingStorage(true)
     try {
-      const res = await api.post('/auth/request-storage', { amountMB: Number(storageModal.amountMB), reason: storageModal.reason || '' })
+      const res = await api.post('/auth/request-storage', { amountMB: Number(storageModal.amountMB) })
       toast.success(res.data.message)
-      setStorageModal({ isOpen: false, amountMB: 100, reason: '' })
+      setStorageModal({ isOpen: false, amountMB: 100 })
       // Automatically refresh the table if they are on the Storage Requests view
       if (showStorageRequests) {
         fetchStorageRequests();
@@ -713,7 +869,7 @@ const DashboardView = () => {
   const handleAdminStorageAction = async (id, action) => {
     setAdminStorageProcessing(true)
     try {
-      const payload = action === 'approve' ? { approvedMB: Number(adminStorageQuota), adminRemarks: adminStorageRemarks } : { adminRemarks: adminStorageRemarks }
+      const payload = action === 'approve' ? { approvedMB: Number(adminStorageQuota) } : {}
       const res = await api.post(`/admin/storage-requests/${id}/${action}`, payload)
       toast.success(res.data.message)
       setAdminStorageAction({ reqId: null, action: null })
@@ -855,7 +1011,13 @@ const DashboardView = () => {
     const target = workspaceStore.workspaces.find(ws => ws._id === workspaceId)
     if (target) {
       workspaceStore.setCurrentWorkspace(target)
-      setShowSharedWorkspaces(true)
+      setShowSharedWorkspaces(false)
+      setShowFavourites(false)
+      setShowTrash(false)
+      setShowAnalytics(false)
+      setShowRecent(false)
+      setShowStorageRequests(false)
+      explorerStore.navigateTo(null, null).catch(() => {})
       // Clean the URL so the param doesn't persist
       router.replace('/dashboard')
     }
@@ -874,11 +1036,17 @@ const DashboardView = () => {
   }, [])
 
   useEffect(() => {
+    if (skipNextPathResolveRef.current) {
+      skipNextPathResolveRef.current = false
+      return
+    }
     const pathSegments = getDashboardPathSegments()
     explorerStore.resolvePath(pathSegments).catch(() => router.replace('/dashboard'))
   }, [pathname, currentWorkspace?._id])
 
   useEffect(() => {
+    if (!isExplorerView) return
+
     const timer = setTimeout(() => {
       const fetchPayload = {
         query: searchQuery,
@@ -901,7 +1069,7 @@ const DashboardView = () => {
       }
     }, 300)
     return () => clearTimeout(timer)
-  }, [searchQuery, advancedFilters])
+  }, [searchQuery, advancedFilters, favourites, isExplorerView])
 
   useEffect(() => {
     if (showAnalytics) {
@@ -945,6 +1113,16 @@ const DashboardView = () => {
     const id = currentWorkspace?._id
     if (id) { joinRoom(id); return () => leaveRoom(id) }
   }, [currentWorkspace?._id])
+
+  useEffect(() => {
+    setSelectedTrashKeys(prev => prev.filter(key => trashItemLookup.has(key)))
+  }, [trashItemLookup])
+
+  useEffect(() => {
+    if (!showTrash) {
+      setSelectedTrashKeys([])
+    }
+  }, [showTrash])
 
   const isEmpty = explorerStore.folders.length === 0 && explorerStore.images.length === 0 && !explorerStore.loading
 
@@ -1021,16 +1199,27 @@ const DashboardView = () => {
             {(showSharedWorkspaces ? workspaceSearch : showTrash ? trashSearch : showFavourites ? favSearch : showAnalytics ? analyticsSearch : showRecent ? recentSearch : searchQuery) && (
               <button onClick={() => { 
                   if (showSharedWorkspaces) setWorkspaceSearch('');
-                  else if (showTrash) setTrashSearch('');
-                  else if (showFavourites) setFavSearch('');
-                  else if (showAnalytics) setAnalyticsSearch('');
-                  else if (showRecent) setRecentSearch('');
-                  else { setSearchQuery(''); setFilePage(1); setFolderPage(1); setAdvancedFilters({ type: 'Any', location: 'Anywhere', dateModified: 'Any time' }); }
-              }} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#475569', display: 'flex', padding: 0, marginRight: '8px' }}>
-                <CloseIcon sx={{ fontSize: 16 }} />
-              </button>
-            )}
-          </div>
+	                  else if (showTrash) setTrashSearch('');
+	                  else if (showFavourites) setFavSearch('');
+	                  else if (showAnalytics) setAnalyticsSearch('');
+	                  else if (showRecent) setRecentSearch('');
+	                  else { setSearchQuery(''); setFilePage(1); setFolderPage(1); setAdvancedFilters({ ...DEFAULT_ADVANCED_FILTERS }); }
+	              }} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#475569', display: 'flex', padding: 0, marginRight: '8px' }}>
+	                <CloseIcon sx={{ fontSize: 16 }} />
+	              </button>
+	            )}
+	            {showAdvancedSearchTrigger && (
+	              <button
+	                type="button"
+	                className={`tcdn-search-action${hasAdvancedSearch ? ' active' : ''}`}
+	                onClick={() => setIsAdvancedSearchOpen(true)}
+	                title="Advanced search"
+	              >
+	                <TuneIcon sx={{ fontSize: 15 }} />
+	                <span>Advanced</span>
+	              </button>
+	            )}
+	          </div>
           )}
           <div className="tcdn-topbar-right">
             <ClientOnly>
@@ -1088,25 +1277,27 @@ const DashboardView = () => {
           <aside className="tcdn-sidebar" onScroll={() => { setActiveCtx(null); setActiveDropdown(null) }}>
 
             <button className={`tcdn-sidebar-item ${!currentWorkspace && !showRecent && !showFavourites && !showTrash && !showSharedWorkspaces && !showAnalytics && !showStorageRequests ? 'active' : ''}`} onClick={handleSelectPersonal}>
-              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/></svg>
-              <span>Personal Drive</span>
+              <div className="tcdn-sidebar-item-icon">
+                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/></svg>
+              </div>
+              <span className="tcdn-sidebar-item-label">Personal Drive</span>
             </button>
 
             
             <button className={`tcdn-sidebar-item ${showRecent ? 'active' : ''}`} onClick={() => { setShowRecent(true); setShowFavourites(false); setShowTrash(false); setShowSharedWorkspaces(false); setShowAnalytics(false); setShowStorageRequests(false); setSearchQuery(''); explorerStore.fetchContents({ recent: true }); }}>
-              <AccessTimeIcon sx={{ fontSize: 20 }} />
-              <span>Recent</span>
+              <div className="tcdn-sidebar-item-icon"><AccessTimeIcon sx={{ fontSize: 20 }} /></div>
+              <span className="tcdn-sidebar-item-label">Recent</span>
             </button>
 
             <button className={`tcdn-sidebar-item ${showFavourites ? 'active' : ''}`} onClick={() => { setShowRecent(false); setShowFavourites(true); setShowTrash(false); setShowSharedWorkspaces(false); setShowAnalytics(false); setShowStorageRequests(false) }}>
-              <StarIcon sx={{ fontSize: 20 }} />
-              <span>Favourites</span>
+              <div className="tcdn-sidebar-item-icon"><StarIcon sx={{ fontSize: 20 }} /></div>
+              <span className="tcdn-sidebar-item-label">Favourites</span>
               {favourites.length > 0 && <span className="tcdn-sidebar-badge">{favourites.length}</span>}
             </button>
             
             <button className={`tcdn-sidebar-item ${showSharedWorkspaces ? 'active' : ''}`} onClick={() => { setShowSharedWorkspaces(true); setShowFavourites(false); setShowTrash(false); setShowRecent(false); setShowAnalytics(false); setShowStorageRequests(false); setShowAnalytics(false); setShowStorageRequests(false) }}>
-              <GroupIcon sx={{ fontSize: 20 }} />
-              <span>Shared Workspaces</span>
+              <div className="tcdn-sidebar-item-icon"><GroupIcon sx={{ fontSize: 20 }} /></div>
+              <span className="tcdn-sidebar-item-label">Shared Workspaces</span>
               {workspaceStore.workspaces.length > 0 && <span className="tcdn-sidebar-badge">{workspaceStore.workspaces.length}</span>}
             </button>
 
@@ -1115,18 +1306,18 @@ const DashboardView = () => {
             <button className={`tcdn-sidebar-item ${showAnalytics ? 'active' : ''}`} onClick={() => { 
                 setShowAnalytics(true); setShowTrash(false); setShowFavourites(false); setShowRecent(false); setShowSharedWorkspaces(false); setShowStorageRequests(false);
             }}>
-              <AssessmentIcon sx={{ fontSize: 20 }} />
-              <span>Analytics</span>
+              <div className="tcdn-sidebar-item-icon"><AssessmentIcon sx={{ fontSize: 20 }} /></div>
+              <span className="tcdn-sidebar-item-label">Analytics</span>
             </button>
             
              <button className={`tcdn-sidebar-item ${showTrash ? 'active' : ''}`} onClick={() => { setShowTrash(true); setShowFavourites(false); setShowSharedWorkspaces(false); setShowAnalytics(false); setShowRecent(false); setShowStorageRequests(false); trashStore.fetchTrash() }}>
-              <DeleteIcon sx={{ fontSize: 20 }} />
-              <span>Trash</span>
+              <div className="tcdn-sidebar-item-icon"><DeleteIcon sx={{ fontSize: 20 }} /></div>
+              <span className="tcdn-sidebar-item-label">Trash</span>
             </button>
             
             <button className={`tcdn-sidebar-item ${showStorageRequests ? 'active' : ''}`} onClick={() => { setShowStorageRequests(true); setShowTrash(false); setShowFavourites(false); setShowSharedWorkspaces(false); setShowAnalytics(false); setShowRecent(false); fetchStorageRequests() }}>
-              <CloudAlertIcon sx={{ fontSize: 20 }} />
-              <span>Storage Requests</span>
+              <div className="tcdn-sidebar-item-icon"><CloudAlertIcon sx={{ fontSize: 20 }} /></div>
+              <span className="tcdn-sidebar-item-label">Storage Requests</span>
             </button>
 
             <div className="tcdn-sidebar-section-label" style={{ marginTop: '24px' }}>USAGE</div>
@@ -1151,7 +1342,7 @@ const DashboardView = () => {
                 <div className="tcdn-storage-sub">Includes items in <span onClick={() => { setShowTrash(true); setShowFavourites(false); setShowSharedWorkspaces(false); trashStore.fetchTrash() }} className="tcdn-link">Trash Bin</span></div>
                 
                   {authStore.user?.role !== 'admin' && (
-                    <button onClick={() => setStorageModal({ isOpen: true, amountMB: 100 })} className="tcdn-btn-api" style={{ width: '100%', marginTop: '16px', justifyContent: 'center' }}>
+                    <button onClick={openStorageRequestModal} className="tcdn-btn-api" style={{ width: '100%', marginTop: '16px', justifyContent: 'center' }}>
                       <CloudLockIcon sx={{ fontSize: 16 }} /> Get more storage
                     </button>
                   )}
@@ -1225,14 +1416,26 @@ const DashboardView = () => {
                 )}
               </div>
 
-              {!showRecent && !showFavourites && !showTrash && !showAnalytics && (
+              {!showRecent && !showFavourites && !showTrash && !showAnalytics && !showStorageRequests && (
                 <div style={{ display: 'flex', gap: '10px', flexShrink: 0, alignItems: 'center' }}>
                   {showSharedWorkspaces ? (
-                    <button suppressHydrationWarning className="tcdn-btn-new" onClick={() => { setShowWorkspaceSettings(true); workspaceStore.setCurrentWorkspace(null) }}>
+                    <button suppressHydrationWarning className="tcdn-btn-new" onClick={() => { setWorkspaceSettingsInitialTab('create'); setShowWorkspaceSettings(true); workspaceStore.setCurrentWorkspace(null) }}>
                       <AddIcon sx={{ fontSize: 16 }} /> New Workspace
                     </button>
                   ) : (
                     <>
+                      {currentWorkspace && (
+                        <>
+                          <button
+                            suppressHydrationWarning
+                            className="tcdn-btn-sort"
+                            onClick={() => openWorkspaceSettingsModal('general')}
+                          >
+                            <SettingsIcon sx={{ fontSize: 15 }} /> Settings
+                          </button>
+                        </>
+                      )}
+
                       {/* + New dropdown */}
                       {!isViewer && (
                         <DropdownWrapper
@@ -1256,7 +1459,7 @@ const DashboardView = () => {
                        <button className="tcdn-dd-item" onClick={() => { openNewFolder(); setActiveDropdown(null) }}>
                         <div className="tcdn-dd-icon"><FolderIcon sx={{ fontSize: 15, color: '#5c9eff' }} /></div>New Folder
                       </button>
-                      <button className="tcdn-dd-item" onClick={() => { setActiveDropdown(null); setShowWorkspaceSettings(true); workspaceStore.setCurrentWorkspace(null) }}>
+                      <button className="tcdn-dd-item" onClick={() => { setActiveDropdown(null); setWorkspaceSettingsInitialTab('create'); setShowWorkspaceSettings(true); workspaceStore.setCurrentWorkspace(null) }}>
                         <div className="tcdn-dd-icon"><GroupIcon sx={{ fontSize: 15, color: '#5c9eff' }} /></div> New Workspace
                       </button>
                       
@@ -1337,15 +1540,16 @@ const DashboardView = () => {
             )}
 
             {/* Search result indicator */}
-            {!showFavourites && !showTrash && (searchQuery.trim() || advancedFilters.type !== 'Any' || advancedFilters.location !== 'Anywhere' || advancedFilters.dateModified !== 'Any time') && (
+            {isExplorerView && hasAdvancedSearch && (
               <div style={{ padding: '8px 20px', fontSize: '12.5px', color: '#334155', borderBottom: '1px solid #e8eef6', background: '#f8faff', flexShrink: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <SearchIcon sx={{ fontSize: 13 }} /> Showing results for <strong style={{ color: '#0f172a' }}>"{searchQuery || 'Advanced Search'}"</strong>
+                <SearchIcon sx={{ fontSize: 13 }} /> Showing results for <strong style={{ color: '#0f172a' }}>&ldquo;{searchSummaryLabel}&rdquo;</strong>
                 <span style={{ color: '#475569' }}>— {sortedFolders.length} folders, {sortedImages.length} files</span>
               </div>
             )}
 
             {/* Content area */}
-            <div className="tcdn-content-area" onScroll={() => { setActiveCtx(null); setActiveDropdown(null) }} onClick={() => { setActiveCtx(null); setActiveDropdown(null) }}>
+            <div className={`tcdn-content-area ${showExplorerLoadingMask ? 'is-transitioning' : ''}`} onScroll={() => { setActiveCtx(null); setActiveDropdown(null) }} onClick={() => { setActiveCtx(null); setActiveDropdown(null) }}>
+              {showExplorerLoadingMask && <div className="tcdn-loading-mask" aria-hidden="true" />}
 
               {/* Shared Workspaces View */}
               {showSharedWorkspaces && (
@@ -1368,6 +1572,7 @@ const DashboardView = () => {
                               // If they are not currently in this workspace, clicking settings might need to switch to it first, 
                               // but let's just set the workspace so the settings modal shows the right one.
                               workspaceStore.setCurrentWorkspace(ws);
+                              setWorkspaceSettingsInitialTab('general');
                               setShowWorkspaceSettings(true);
                             }} className="tcdn-3dot">
                               <SettingsIcon sx={{ fontSize: 14 }} />
@@ -1388,22 +1593,22 @@ const DashboardView = () => {
                 <div style={{ paddingBottom: '40px' }}>
                   <div className="tcdn-section-header" style={{ marginBottom: '32px' }}>
                   </div>
-                  {explorerStore.loading ? (
-                     <div className="tcdn-skeletons list-view" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                       {[...Array(3)].map((_, i) => <div key={i} className="skeleton" style={{ height: '48px', borderRadius: '8px' }}></div>)}
-                     </div>
-                  ) : explorerStore.images.length === 0 ? (
+                  {showRecentSkeleton ? (
+                    <div className="tcdn-skeletons list-view" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      {[...Array(3)].map((_, i) => <div key={i} className="tcdn-skeleton skeleton-list" style={{ height: '56px' }} />)}
+                    </div>
+                  ) : !explorerStore.loading && recentGroups.length === 0 ? (
                     <div className="tcdn-empty">
                       <AccessTimeIcon sx={{ fontSize: 48, color: '#4b6492' }} />
                       <h3 className="tcdn-empty-title">No recent files</h3>
                       <p className="tcdn-empty-desc">Files you open or modify will appear here.</p>
                     </div>
-                  ) : (
+                  ) : recentGroups.length > 0 ? (
                     <div style={{ position: 'relative', paddingLeft: '28px' }}>
                       {/* Vertical Timeline Track */}
                       <div style={{ position: 'absolute', top: '12px', bottom: '24px', left: '6px', width: '3px', background: 'linear-gradient(to bottom, #3b82f6 0%, #e2e8f0 100%)', borderRadius: '3px' }}></div>
                       
-                      {categorizeRecentFiles(explorerStore.images).map(([groupName, files], gIdx) => (
+                      {recentGroups.map(([groupName, files], gIdx) => (
                         <div key={groupName} className="tcdn-section" style={{ marginBottom: '56px', position: 'relative' }}>
                           
                           {/* Timeline Node */}
@@ -1419,7 +1624,7 @@ const DashboardView = () => {
                           {/* EXACT PERSONAL DRIVE CARD STRUCTURE */}
                           <div className="tcdn-files-grid" style={{ gridTemplateColumns: thumbnailCols[viewMode] || 'repeat(auto-fill, minmax(200px, 1fr))' }}>
                             {files.map((file, idx) => (
-                              <div key={file._id + '_' + idx} className="tcdn-file-card">
+                              <div key={file._id + '_' + idx} className="tcdn-file-card tcdn-recent-card">
                                 <div className="tcdn-file-thumb" style={{ height:`${thumbH[viewMode] || 140}px` }} onDoubleClick={(e)=>{ e.stopPropagation(); openAsset(file)}}>
                                   {file.type === 'video' ? 
                                     <video src={file.cdnUrl} muted onMouseOver={e=>e.target.play()} onMouseOut={e=>{e.target.pause();e.target.currentTime=0}}/> :
@@ -1453,7 +1658,11 @@ const DashboardView = () => {
                                 )}
                                 <div className="tcdn-file-card-bottom" onDoubleClick={(e)=>{ e.stopPropagation(); openAsset(file)}}>
                                   <div className="tcdn-file-name" title={file.originalName}>{file.originalName}</div>
-                                  <div className="tcdn-file-meta">{formatSize(file.size)} ??? Accessed {new Date(file.lastAccessedAt).toLocaleDateString()}</div>
+                                  <div className="tcdn-file-meta">
+                                    <span>{formatSize(file.size)}</span>
+                                    <span className="tcdn-recent-meta-separator" aria-hidden="true">•</span>
+                                    <span>Accessed {formatDate(file.lastAccessedAt)}</span>
+                                  </div>
                                 </div>
                               </div>
                             ))}
@@ -1461,7 +1670,7 @@ const DashboardView = () => {
                         </div>
                       ))}
                     </div>
-                  )}
+                  ) : null}
                 </div>
               )}
 
@@ -1578,16 +1787,75 @@ const DashboardView = () => {
               {/* Trash View */}
               {showTrash && (
                 <div>
-                  <div className="tcdn-section-header" style={{ paddingTop: '4px', marginBottom: '20px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <div className="tcdn-section-header" style={{ paddingTop: '4px', marginBottom: '20px', gap: '16px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                      {visibleTrashKeys.length > 0 && !trashStore.loading && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={toggleAllVisibleTrashSelection}
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '6px 12px', background: '#fff', color: '#334155', border: '1.5px solid #e2e8f0', borderRadius: '8px', fontSize: '12px', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={allVisibleTrashSelected}
+                              readOnly
+                              style={{ accentColor: '#2563eb', cursor: 'pointer' }}
+                            />
+                            {allVisibleTrashSelected ? 'Unselect All' : 'Select All'}
+                          </button>
+                          {(selectedTrashKeys.length > 0 || someVisibleTrashSelected) && (
+                            <span style={{ fontSize: '12.5px', color: '#334155', fontWeight: 600 }}>
+                              {selectedTrashKeys.length} selected
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', justifyContent: 'flex-end', flexWrap: 'wrap', marginLeft: 'auto' }}>
+                      {selectedTrashKeys.length > 0 && !trashStore.loading && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={trashBulkProcessing}
+                            onClick={handleBulkRestoreTrash}
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 14px', background: '#f0f6ff', color: '#2563eb', border: '1.5px solid #bfdbfe', borderRadius: '8px', fontSize: '12px', fontWeight: 700, cursor: trashBulkProcessing ? 'not-allowed' : 'pointer', opacity: trashBulkProcessing ? 0.7 : 1, fontFamily: 'inherit' }}
+                          >
+                            <UndoIcon sx={{ fontSize: 12 }} /> Restore Selected
+                          </button>
+                          <button
+                            type="button"
+                            disabled={trashBulkProcessing}
+                            onClick={handleBulkDeleteTrash}
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 14px', background: '#fef2f2', color: '#dc2626', border: '1.5px solid #fecaca', borderRadius: '8px', fontSize: '12px', fontWeight: 700, cursor: trashBulkProcessing ? 'not-allowed' : 'pointer', opacity: trashBulkProcessing ? 0.7 : 1, fontFamily: 'inherit' }}
+                          >
+                            <DeleteIcon sx={{ fontSize: 12 }} /> Delete Selected
+                          </button>
+                        </>
+                      )}
                       {(trashStore.trashedFolders.length > 0 || trashStore.trashedImages.length > 0) && !trashStore.loading && (
-                        <button onClick={async () => { const c = await ask({ title: 'Empty Trash?', message: 'This permanently deletes everything in trash.', confirmText: 'Empty Everything', isDanger: true, typeToConfirmString: 'DELETE' }); if (c) { try { await trashStore.emptyTrash(); toast.success('Trash emptied') } catch { toast.error('Failed') } } }} style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 14px', background: '#fef2f2', color: '#dc2626', border: '1.5px solid #fecaca', borderRadius: '8px', fontSize: '12px', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const c = await ask({ title: 'Empty Trash?', message: 'This permanently deletes everything in trash.', confirmText: 'Empty Everything', isDanger: true, typeToConfirmString: 'DELETE' })
+                            if (c) {
+                              try {
+                                await trashStore.emptyTrash()
+                                clearTrashSelection()
+                                toast.success('Trash emptied')
+                              } catch {
+                                toast.error('Failed')
+                              }
+                            }
+                          }}
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 14px', background: '#fef2f2', color: '#dc2626', border: '1.5px solid #fecaca', borderRadius: '8px', fontSize: '12px', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}
+                        >
                           <DeleteIcon sx={{ fontSize: 12 }} /> Empty Trash
                         </button>
                       )}
                     </div>
                   </div>
-                  {trashStore.loading ? (
+                  {showTrashSkeleton ? (
                     <>
                       {viewMode === 'list' ? (
                         <div className="tcdn-skeletons list-view" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -1599,16 +1867,25 @@ const DashboardView = () => {
                         </div>
                       )}
                     </>
-                  ) : (filteredTrashFolders.length === 0 && filteredTrashImages.length === 0) ? (
+                  ) : (!trashStore.loading && filteredTrashFolders.length === 0 && filteredTrashImages.length === 0) ? (
                     <div className="tcdn-empty" style={{ height: '40vh' }}>
                       <InboxIcon sx={{ fontSize: 52, color: '#4b6492' }} />
                       <h3 className="tcdn-empty-title">Your trash is empty</h3>
                       <p className="tcdn-empty-sub">Deleted items will appear here before being removed forever.</p>
                     </div>
-                  ) : (
+                  ) : (filteredTrashFolders.length > 0 || filteredTrashImages.length > 0) ? (
                     <div style={{ background: '#fff', border: '1.5px solid #e2e8f0', borderRadius: '16px', overflow: 'hidden', boxShadow: '0 2px 12px rgba(15,23,42,0.06)' }}>
                       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13.5px' }}>
                         <thead><tr style={{ background: '#f8faff' }}>
+                          <th style={{ padding: '12px 16px', width: '52px', textAlign: 'center', fontSize: '11px', fontWeight: 700, color: '#475569', letterSpacing: '1px', textTransform: 'uppercase', borderBottom: '1px solid #e2e8f0' }}>
+                            <input
+                              type="checkbox"
+                              checked={allVisibleTrashSelected}
+                              onChange={toggleAllVisibleTrashSelection}
+                              disabled={visibleTrashKeys.length === 0}
+                              style={{ accentColor: '#2563eb', cursor: visibleTrashKeys.length === 0 ? 'not-allowed' : 'pointer' }}
+                            />
+                          </th>
                           <th style={{ padding: '12px 16px', textAlign: 'left', fontSize: '11px', fontWeight: 700, color: '#475569', letterSpacing: '1px', textTransform: 'uppercase', borderBottom: '1px solid #e2e8f0' }}>Item Name</th>
                           <th style={{ padding: '12px 16px', textAlign: 'left', fontSize: '11px', fontWeight: 700, color: '#475569', letterSpacing: '1px', textTransform: 'uppercase', borderBottom: '1px solid #e2e8f0' }}>Type</th>
                           <th style={{ padding: '12px 16px', textAlign: 'left', fontSize: '11px', fontWeight: 700, color: '#475569', letterSpacing: '1px', textTransform: 'uppercase', borderBottom: '1px solid #e2e8f0' }}>Size</th>
@@ -1617,7 +1894,15 @@ const DashboardView = () => {
                         </tr></thead>
                         <tbody>
                           {filteredTrashFolders.map(folder => (
-                            <tr key={folder._id} style={{ borderBottom: '1px solid #f0f5ff' }}>
+                            <tr key={folder._id} style={{ borderBottom: '1px solid #f0f5ff', background: selectedTrashKeys.includes(`folder:${folder._id}`) ? '#f8fbff' : '#fff' }}>
+                              <td style={{ padding: '12px 16px', textAlign: 'center' }}>
+                                <input
+                                  type="checkbox"
+                                  checked={selectedTrashKeys.includes(`folder:${folder._id}`)}
+                                  onChange={() => toggleTrashSelection('folder', folder._id)}
+                                  style={{ accentColor: '#2563eb', cursor: 'pointer' }}
+                                />
+                              </td>
                               <td style={{ padding: '12px 16px', fontWeight: 600, color: '#1e293b' }}><div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}><FolderIcon sx={{ fontSize: 16, color: '#fbbf24' }} />{folder.name}</div></td>
                               <td style={{ padding: '12px 16px' }}><span style={{ fontSize: '11px', fontWeight: 700, padding: '3px 10px', borderRadius: '6px', background: '#fffbeb', color: '#d97706' }}>Folder</span></td>
                               <td style={{ padding: '12px 16px', fontSize: '12.5px', color: '#334155' }}>—</td>
@@ -1631,7 +1916,15 @@ const DashboardView = () => {
                             </tr>
                           ))}
                           {filteredTrashImages.map(image => (
-                            <tr key={image._id} style={{ borderBottom: '1px solid #f0f5ff' }}>
+                            <tr key={image._id} style={{ borderBottom: '1px solid #f0f5ff', background: selectedTrashKeys.includes(`image:${image._id}`) ? '#f8fbff' : '#fff' }}>
+                              <td style={{ padding: '12px 16px', textAlign: 'center' }}>
+                                <input
+                                  type="checkbox"
+                                  checked={selectedTrashKeys.includes(`image:${image._id}`)}
+                                  onChange={() => toggleTrashSelection('image', image._id)}
+                                  style={{ accentColor: '#2563eb', cursor: 'pointer' }}
+                                />
+                              </td>
                               <td style={{ padding: '12px 16px', fontWeight: 600, color: '#1e293b' }}><div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}><DescriptionIcon sx={{ fontSize: 16, color: '#5c9eff' }} />{image.originalName}</div></td>
                               <td style={{ padding: '12px 16px' }}><span style={{ fontSize: '11px', fontWeight: 700, padding: '3px 10px', borderRadius: '6px', background: '#f0f6ff', color: '#2563eb' }}>{image.mimeType?.split('/')[1]?.toUpperCase() || 'FILE'}</span></td>
                               <td style={{ padding: '12px 16px', fontSize: '12.5px', color: '#334155' }}>{formatSize(image.size)}</td>
@@ -1647,7 +1940,7 @@ const DashboardView = () => {
                         </tbody>
                       </table>
                     </div>
-                  )}
+                  ) : null}
                 </div>
               )}
 
@@ -1672,7 +1965,6 @@ const DashboardView = () => {
                             <th>Current Quota</th>
                             <th>Requested Quota</th>
                             <th>Approved Quota</th>
-                            <th>Reason</th>
                             <th>Status</th>
                             <th>Date</th>
                             {authStore.user?.role === 'admin' && <th>Actions</th>}
@@ -1685,7 +1977,6 @@ const DashboardView = () => {
                               <td>{req.currentQuotaMB} MB</td>
                               <td>{req.requestedQuotaMB} MB</td>
                               <td>{req.approvedQuotaMB ? `${req.approvedQuotaMB} MB` : '-'}</td>
-                              <td style={{ maxWidth: '200px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={req.reason || 'None'}>{req.reason || '-'}</td>
                               <td>
                                 <span style={{
                                   padding: '4px 8px', borderRadius: '4px', fontSize: '12px', fontWeight: '600',
@@ -1700,8 +1991,8 @@ const DashboardView = () => {
                                 <td>
                                   {req.status === 'Pending' ? (
                                     <div style={{ display: 'flex', gap: '8px' }}>
-                                      <button disabled={adminStorageProcessing} onClick={() => { setAdminStorageAction({ reqId: req._id, action: 'approve' }); setAdminStorageQuota(req.requestedQuotaMB); setAdminStorageRemarks(''); }} style={{ background: '#16a34a', color: '#fff', border: 'none', borderRadius: '4px', padding: '4px 8px', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>Approve</button>
-                                      <button disabled={adminStorageProcessing} onClick={() => { setAdminStorageAction({ reqId: req._id, action: 'reject' }); setAdminStorageRemarks(''); }} style={{ background: '#dc2626', color: '#fff', border: 'none', borderRadius: '4px', padding: '4px 8px', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>Reject</button>
+                                      <button disabled={adminStorageProcessing} onClick={() => { setAdminStorageAction({ reqId: req._id, action: 'approve' }); setAdminStorageQuota(req.requestedQuotaMB); }} style={{ background: '#16a34a', color: '#fff', border: 'none', borderRadius: '4px', padding: '4px 8px', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>Approve</button>
+                                      <button disabled={adminStorageProcessing} onClick={() => { setAdminStorageAction({ reqId: req._id, action: 'reject' }); }} style={{ background: '#dc2626', color: '#fff', border: 'none', borderRadius: '4px', padding: '4px 8px', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>Reject</button>
                                     </div>
                                   ) : (
                                     <span style={{ fontSize: '12px', color: '#64748b', fontWeight: 500 }}>Processed</span>
@@ -1717,7 +2008,7 @@ const DashboardView = () => {
                 </div>
               )}
 
-              {!showRecent && !showFavourites && !showTrash && !showSharedWorkspaces && !showAnalytics && !showStorageRequests && explorerStore.loading && (
+              {isExplorerView && showExplorerSkeleton && (
                 <>
                   {viewMode === 'list' ? (
                     <div className="tcdn-skeletons list-view" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -1731,7 +2022,7 @@ const DashboardView = () => {
                 </>
               )}
 
-              {!showRecent && !showFavourites && !showTrash && !showSharedWorkspaces && !showAnalytics && !showStorageRequests && isEmpty && !(searchQuery || advancedFilters.type !== 'Any' || advancedFilters.location !== 'Anywhere' || advancedFilters.dateModified !== 'Any time') && (
+              {isExplorerView && !explorerStore.loading && isEmpty && !hasAdvancedSearch && (
                 <div className="tcdn-empty">
                   <div className="tcdn-empty-illustration"><img src="/cloud-empty.png" alt="Empty folder" /></div>
                   <h3 className="tcdn-empty-title">This folder is empty</h3>
@@ -1740,16 +2031,16 @@ const DashboardView = () => {
                 </div>
               )}
 
-              {!showRecent && !showFavourites && !showTrash && !showSharedWorkspaces && !showAnalytics && !showStorageRequests && !explorerStore.loading && (searchQuery || advancedFilters.type !== 'Any' || advancedFilters.location !== 'Anywhere' || advancedFilters.dateModified !== 'Any time') && sortedFolders.length === 0 && sortedImages.length === 0 && (
+              {isExplorerView && !explorerStore.loading && hasAdvancedSearch && sortedFolders.length === 0 && sortedImages.length === 0 && (
                 <div className="tcdn-empty">
                   <SearchIcon sx={{ fontSize: 48, color: '#4b6492' }} />
                   <h3 className="tcdn-empty-title">No results found</h3>
-                  <p className="tcdn-empty-sub">No items match "{searchQuery}"</p>
+                  <p className="tcdn-empty-sub">No items match &ldquo;{searchSummaryLabel}&rdquo;</p>
                 </div>
               )}
 
               {/* Grid view */}
-              {!showRecent && !showFavourites && !showTrash && !showSharedWorkspaces && !showAnalytics && !showStorageRequests && !explorerStore.loading && (sortedFolders.length > 0 || sortedImages.length > 0) && (viewMode === 'small' || viewMode === 'medium' || viewMode === 'large' || viewMode === 'very-large') && (
+              {isExplorerView && !showExplorerSkeleton && hasExplorerItems && (viewMode === 'small' || viewMode === 'medium' || viewMode === 'large' || viewMode === 'very-large') && (
                 <>
                   {pagedFolders.length > 0 && (
                     <div className="tcdn-section">
@@ -1851,7 +2142,7 @@ const DashboardView = () => {
               )}
 
               {/* List view */}
-              {!showRecent && !showFavourites && !showTrash && !showSharedWorkspaces && !showAnalytics && !showStorageRequests && !explorerStore.loading && (sortedFolders.length > 0 || sortedImages.length > 0) && viewMode === 'list' && (
+              {isExplorerView && !showExplorerSkeleton && hasExplorerItems && viewMode === 'list' && (
                 <div className="tcdn-listview">
                   {sortedFolders.map((folder, idx) => (
                     <div key={folder._id + '_' + idx} className="tcdn-list-item" onDoubleClick={()=>navigateToFolder(folder._id,folder.name)}>
@@ -1891,7 +2182,7 @@ const DashboardView = () => {
               )}
 
               {/* Details view */}
-              {!showRecent && !showFavourites && !showTrash && !showSharedWorkspaces && !showAnalytics && !showStorageRequests && !explorerStore.loading && (sortedFolders.length > 0 || sortedImages.length > 0) && viewMode === 'details' && (
+              {isExplorerView && !showExplorerSkeleton && hasExplorerItems && viewMode === 'details' && (
                 <div className="tcdn-table-wrap">
                   <table className="tcdn-table">
                     <thead><tr>
@@ -1951,17 +2242,146 @@ const DashboardView = () => {
         </div>
 
         {/* ── MODALS ──────────────────────────────────────────────────────── */}
-        {showWorkspaceSettings && <WorkspaceSettingsModal onClose={() => setShowWorkspaceSettings(false)} />}
+        {showWorkspaceSettings && <WorkspaceSettingsModal initialTab={workspaceSettingsInitialTab} onClose={() => setShowWorkspaceSettings(false)} />}
 
         {showNotifications && <NotificationModal onClose={() => setShowNotifications(false)} />}
-        <AdvancedSearchModal 
-            isOpen={isAdvancedSearchOpen} 
-            onClose={() => setIsAdvancedSearchOpen(false)} 
-            onSearch={({ query, type, location, dateModified }) => {
-              setSearchQuery(query);
-              setAdvancedFilters({ type, location, dateModified });
-            }}
-        />
+        {isAdvancedSearchOpen && (
+          <AdvancedSearchModal
+              isOpen={isAdvancedSearchOpen}
+              onClose={() => setIsAdvancedSearchOpen(false)}
+              initialValues={{ query: searchQuery, ...advancedFilters }}
+              onSearch={({ query, type, location, dateModified, contentQuery }) => {
+                setSearchQuery(query);
+                setAdvancedFilters({ type, location, dateModified, contentQuery });
+                setFolderPage(1);
+                setFilePage(1);
+              }}
+          />
+        )}
+
+        {storageModal.isOpen && (
+          <div className="tcdn-modal-overlay" onClick={closeStorageRequestModal}>
+            <div className="tcdn-modal" onClick={e => e.stopPropagation()}>
+              <div className="tcdn-modal-head" style={{ justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <CloudIcon sx={{ fontSize: 18, color: '#2563eb' }} />
+                  Request More Storage
+                </div>
+                <button
+                  type="button"
+                  className="tcdn-icon-btn"
+                  style={{ width: '30px', height: '30px' }}
+                  onClick={closeStorageRequestModal}
+                  aria-label="Close request more storage modal"
+                >
+                  <CloseIcon sx={{ fontSize: 16 }} />
+                </button>
+              </div>
+              <div className="tcdn-modal-body">
+                <div style={{ padding: '12px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+                  <div style={{ fontSize: '12px', color: '#64748b', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                    Current Quota
+                  </div>
+                  <div style={{ fontSize: '18px', fontWeight: 700, color: '#1e293b', marginTop: '4px' }}>
+                    {formatSize(authStore.user?.quotaBytes)}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="tcdn-modal-sub" style={{ marginBottom: '8px', fontWeight: 600 }}>
+                    Additional storage needed
+                  </div>
+                  <div className="tcdn-modal-input-wrap">
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={storageModal.amountMB}
+                      onChange={e => setStorageModal(p => ({ ...p, amountMB: e.target.value }))}
+                      placeholder="Amount in MB"
+                      autoFocus
+                      onKeyDown={e => e.key === 'Enter' && handleRequestStorage()}
+                    />
+                    <span>MB</span>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="tcdn-modal-sub">
+                    Your request will be sent directly to the admin for review.
+                  </div>
+                </div>
+              </div>
+              <div className="tcdn-modal-foot">
+                <button className="tcdn-modal-btn ghost" onClick={closeStorageRequestModal}>Cancel</button>
+                <button className="tcdn-modal-btn primary" onClick={handleRequestStorage} disabled={isRequestingStorage}>
+                  {isRequestingStorage && <AutorenewIcon className="spin" sx={{ fontSize: 14 }} />}
+                  Submit Request
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {adminStorageAction.reqId && (
+          <div className="tcdn-modal-overlay" onClick={() => setAdminStorageAction({ reqId: null, action: null })}>
+            <div className="tcdn-modal" onClick={e => e.stopPropagation()}>
+              <div className="tcdn-modal-head" style={{ justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <CloudAlertIcon sx={{ fontSize: 18, color: adminStorageAction.action === 'approve' ? '#16a34a' : '#dc2626' }} />
+                  {adminStorageAction.action === 'approve' ? 'Approve Storage Request' : 'Reject Storage Request'}
+                </div>
+                <button
+                  type="button"
+                  className="tcdn-icon-btn"
+                  style={{ width: '30px', height: '30px' }}
+                  onClick={() => setAdminStorageAction({ reqId: null, action: null })}
+                  aria-label="Close storage request action modal"
+                >
+                  <CloseIcon sx={{ fontSize: 16 }} />
+                </button>
+              </div>
+              <div className="tcdn-modal-body">
+                {adminStorageAction.action === 'approve' && (
+                  <div>
+                    <div className="tcdn-modal-sub" style={{ marginBottom: '8px', fontWeight: 600 }}>
+                      Approved quota increase
+                    </div>
+                    <div className="tcdn-modal-input-wrap">
+                      <input
+                        type="number"
+                        min="1"
+                        step="1"
+                        value={adminStorageQuota}
+                        onChange={e => setAdminStorageQuota(e.target.value)}
+                        placeholder="Amount in MB"
+                        autoFocus
+                      />
+                      <span>MB</span>
+                    </div>
+                  </div>
+                )}
+                {adminStorageAction.action === 'reject' && (
+                  <div className="tcdn-modal-sub">
+                    This storage request will be rejected immediately.
+                  </div>
+                )}
+              </div>
+              <div className="tcdn-modal-foot">
+                <button className="tcdn-modal-btn ghost" onClick={() => setAdminStorageAction({ reqId: null, action: null })}>Cancel</button>
+                <button
+                  className="tcdn-modal-btn primary"
+                  onClick={() => handleAdminStorageAction(adminStorageAction.reqId, adminStorageAction.action)}
+                  disabled={adminStorageProcessing || (adminStorageAction.action === 'approve' && (!adminStorageQuota || Number(adminStorageQuota) <= 0))}
+                  style={{ background: adminStorageAction.action === 'approve' ? '#16a34a' : '#dc2626' }}
+                >
+                  {adminStorageProcessing && <AutorenewIcon className="spin" sx={{ fontSize: 14 }} />}
+                  {adminStorageAction.action === 'approve' ? 'Approve Request' : 'Reject Request'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {modal.newFolder && (
           <div className="tcdn-modal-overlay" onClick={closeModals}>

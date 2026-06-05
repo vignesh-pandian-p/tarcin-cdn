@@ -73,7 +73,7 @@ const MODAL_CSS = `
   @keyframes spin { to { transform: rotate(360deg); } }
 `
 
-export default function WorkspaceSettingsModal({ onClose }) {
+export default function WorkspaceSettingsModal({ onClose, initialTab }) {
   const workspaceStore = useWorkspaceStore()
   const explorerStore = useExplorerStore()
   const authStore = useAuthStore()
@@ -81,8 +81,7 @@ export default function WorkspaceSettingsModal({ onClose }) {
   const router = useRouter()
   const workspace = workspaceStore.currentWorkspace
 
-  // If no workspace, default to 'create' tab
-  const [activeTab, setActiveTab] = useState(workspace ? 'general' : 'create')
+  const [activeTab, setActiveTab] = useState(() => (!workspace ? 'create' : initialTab === 'members' ? 'members' : 'general'))
   const [inviteEmail, setInviteEmail] = useState('')
   const [inviteRole, setInviteRole] = useState('Viewer')
   const [inviteLoading, setInviteLoading] = useState(false)
@@ -100,7 +99,7 @@ export default function WorkspaceSettingsModal({ onClose }) {
     if (workspace?._id) {
       workspaceStore.fetchWorkspaceDetails(workspace._id).catch(() => {})
     }
-  }, [workspace?._id])
+  }, [workspace?._id, workspaceStore])
 
   const myRole = workspace?.members?.find(m => m.userId === authStore.user?.userId)?.role
   const isAdmin = myRole === 'Owner' || myRole === 'Admin'
@@ -176,7 +175,7 @@ export default function WorkspaceSettingsModal({ onClose }) {
   }
 
   const tabs = workspace
-    ? [{ id: 'general', label: 'General', icon: <SettingsIcon sx={{ fontSize: 13 }} /> }, { id: 'members', label: 'Members', icon: <GroupIcon sx={{ fontSize: 13 }} /> }, { id: 'create', label: 'New Workspace', icon: <AddIcon sx={{ fontSize: 13 }} /> }]
+    ? [{ id: 'general', label: 'General', icon: <SettingsIcon sx={{ fontSize: 13 }} /> }, { id: 'members', label: 'Members', icon: <GroupIcon sx={{ fontSize: 13 }} /> }]
     : [{ id: 'create', label: 'Create Workspace', icon: <AddIcon sx={{ fontSize: 13 }} /> }]
 
   return (
@@ -208,7 +207,7 @@ export default function WorkspaceSettingsModal({ onClose }) {
             {/* ── CREATE TAB ── */}
             {activeTab === 'create' && (
               <div className="ws-section">
-                <div className="ws-section-title"><AddIcon sx={{ fontSize: 14, color: '#5c9eff' }} /> Create New Workspace</div>
+                {/* <div className="ws-section-title"><AddIcon sx={{ fontSize: 14, color: '#5c9eff' }} /> Create New Workspace</div> */}
                 <p style={{ fontSize: '13px', color: '#4b6492', margin: 0 }}>
                   Workspaces let you collaborate with your team. Give it a clear name.
                 </p>

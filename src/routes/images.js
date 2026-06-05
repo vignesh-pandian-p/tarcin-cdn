@@ -1,4 +1,5 @@
 const express = require('express');
+const mongoose = require('mongoose');
 const multer = require('multer');
 const path = require('path');
 const authMiddleware = require('../middleware/auth');
@@ -11,8 +12,63 @@ const gridfsStorage = require('../utils/gridfsStorage');
 const { deleteGridFSFile } = require('../utils/gridfsHelper');
 
 const roleHierarchy = { 'Owner': 4, 'Admin': 3, 'Member': 2, 'Viewer': 1 };
+const TEXT_SEARCHABLE_MIME_TYPES = new Set([
+    'application/json',
+    'application/xml',
+    'application/javascript',
+    'application/x-sh',
+]);
+const TEXT_SEARCHABLE_EXTENSIONS = new Set([
+    'txt', 'md', 'mdx', 'json', 'xml', 'csv', 'html', 'htm', 'css', 'scss',
+    'sass', 'less', 'js', 'ts', 'jsx', 'tsx', 'py', 'java', 'c', 'cpp', 'cs',
+    'go', 'rb', 'php', 'swift', 'kt', 'rs', 'r', 'lua', 'pl', 'scala', 'sql',
+    'sh', 'bash', 'zsh', 'fish', 'ps1', 'bat', 'cmd', 'yml', 'yaml', 'toml',
+    'ini', 'cfg', 'env', 'dockerfile', 'makefile', 'gradle', 'cmake', 'tf',
+    'hcl', 'dart', 'vue', 'svelte', 'graphql', 'proto'
+]);
+const MAX_CONTENT_SEARCH_BYTES = 2 * 1024 * 1024;
 
 const router = express.Router();
+
+function escapeRegex(value = '') {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function isTextSearchableAsset(asset) {
+    if (!asset?.filename || !asset?.size || asset.size > MAX_CONTENT_SEARCH_BYTES) return false;
+    if (asset.type === 'code') return true;
+    if (asset.mimeType?.startsWith('text/')) return true;
+    if (TEXT_SEARCHABLE_MIME_TYPES.has(asset.mimeType)) return true;
+
+    const ext = path.extname(asset.originalName || '').slice(1).toLowerCase();
+    return TEXT_SEARCHABLE_EXTENSIONS.has(ext);
+}
+
+async function readGridFsFileText(filename) {
+    const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'assets' });
+
+    return new Promise((resolve, reject) => {
+        const chunks = [];
+        const stream = bucket.openDownloadStreamByName(filename);
+
+        stream.on('data', (chunk) => chunks.push(chunk));
+        stream.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+        stream.on('error', reject);
+    });
+}
+
+async function assetContainsText(asset, needle) {
+    if (!needle) return true;
+    if (!isTextSearchableAsset(asset)) return false;
+
+    try {
+        const text = await readGridFsFileText(asset.filename);
+        return text.toLowerCase().includes(needle.toLowerCase());
+    } catch (error) {
+        console.warn(`[search] Could not read asset content for ${asset.filename}:`, error.message);
+        return false;
+    }
+}
 
 // GridFS storage — streams directly into MongoDB
 const storage = gridfsStorage;
@@ -250,9 +306,10 @@ router.get('/', authMiddleware, workspaceAuth('Viewer'), cacheMiddleware(300, (r
     const location = req.query.location || '';
     const dateModified = req.query.dateModified || '';
     const favouriteIds = req.query.favouriteIds || '';
+    const contentQuery = req.query.contentQuery || '';
     const recent = req.query.recent === 'true' ? 'true' : 'false';
-    
-    const key = `cache:images:${scope}:${folderId}:${searchQuery}:${type}:${location}:${dateModified}:${favouriteIds}:${recent}`;
+
+    const key = `cache:images:${scope}:${folderId}:${searchQuery}:${type}:${location}:${dateModified}:${favouriteIds}:${contentQuery}:${recent}`;
     trackKeyInSet(`keys:images:${scope}`, key, 300);
     return key;
 }), async (req, res) => {
@@ -269,10 +326,16 @@ router.get('/', authMiddleware, workspaceAuth('Viewer'), cacheMiddleware(300, (r
         const location = req.query.location;
         const dateModified = req.query.dateModified;
         const favouriteIds = req.query.favouriteIds;
+        const contentQuery = req.query.contentQuery;
+        const normalizedLocation = location === 'Trash' ? 'In bin' : location;
 
-        if (location === 'In bin') {
+        if (type === 'Folders') {
+            return res.json({ images: [] });
+        }
+
+        if (normalizedLocation === 'In bin') {
             filter.isTrashed = true;
-        } else if (location === 'Favourites' && favouriteIds) {
+        } else if (normalizedLocation === 'Favourites' && favouriteIds) {
             filter._id = { $in: favouriteIds.split(',') };
         }
 
@@ -304,11 +367,11 @@ router.get('/', authMiddleware, workspaceAuth('Viewer'), cacheMiddleware(300, (r
             filter.lastAccessedAt = { $exists: true, $ne: null };
         }
 
-        const isAdvancedSearch = recent || (searchQuery) || (type && type !== 'Any') || (location && location !== 'Anywhere') || (dateModified && dateModified !== 'Any time');
+        const isAdvancedSearch = recent || (searchQuery) || (type && type !== 'Any') || (normalizedLocation && normalizedLocation !== 'Anywhere') || (dateModified && dateModified !== 'Any time') || contentQuery;
 
         if (isAdvancedSearch) {
             if (searchQuery) {
-                filter.originalName = { $regex: searchQuery, $options: 'i' };
+                filter.originalName = { $regex: escapeRegex(searchQuery), $options: 'i' };
             }
         } else {
             filter.folderId = folderId === undefined || folderId === 'null' || folderId === '' ? null : folderId;
@@ -326,7 +389,15 @@ router.get('/', authMiddleware, workspaceAuth('Viewer'), cacheMiddleware(300, (r
             query = query.limit(100);
         }
         
-        const assets = await query.exec();
+        let assets = await query.exec();
+
+        if (contentQuery?.trim()) {
+            const matches = await Promise.all(
+                assets.map(async (asset) => ((await assetContainsText(asset, contentQuery.trim())) ? asset : null))
+            );
+            assets = matches.filter(Boolean);
+        }
+
         res.json({ images: assets }); // Keeping 'images' key for frontend compatibility
     } catch (err) {
         console.error('List assets error:', err);

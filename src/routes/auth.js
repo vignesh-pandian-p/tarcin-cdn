@@ -435,7 +435,7 @@ router.post('/2fa/login', loginLimiter, async (req, res) => {
 // Allows a user to request additional storage quota.
 router.post('/request-storage', authMiddleware, async (req, res) => {
     try {
-        const { amountMB, reason } = req.body;
+        const { amountMB } = req.body;
         if (!amountMB || isNaN(amountMB) || amountMB <= 0 || !Number.isInteger(Number(amountMB))) {
             return res.status(400).json({ message: 'Valid positive integer in MB is required.' });
         }
@@ -455,8 +455,23 @@ router.post('/request-storage', authMiddleware, async (req, res) => {
             userId: user.userId,
             username: user.username,
             currentQuotaMB,
-            requestedQuotaMB: Number(amountMB),
-            reason: reason || ''
+            requestedQuotaMB: Number(amountMB)
+        });
+
+        const requestedAtLabel = storageReq.createdAt.toLocaleString();
+
+        const userNotif = await Notification.create({
+            userId: user.userId,
+            title: 'Storage Request Submitted',
+            message: `Your storage request has been submitted successfully.\n\nRequested Quota: ${storageReq.requestedQuotaMB} MB\nCurrent Quota: ${storageReq.currentQuotaMB} MB\nRequested On: ${requestedAtLabel}\nStatus: Pending`,
+            type: 'STORAGE_REQUEST_SUBMITTED',
+            metadata: {
+                storageRequestId: storageReq._id,
+                requestedMB: storageReq.requestedQuotaMB,
+                currentQuotaMB: storageReq.currentQuotaMB,
+                requestedAt: storageReq.createdAt,
+                status: storageReq.status
+            }
         });
 
         // Find all admins
@@ -474,7 +489,9 @@ router.post('/request-storage', authMiddleware, async (req, res) => {
                     storageRequestId: storageReq._id,
                     requestingUserId: user.userId,
                     requestingUsername: user.username,
+                    currentQuotaMB,
                     requestedMB: Number(amountMB),
+                    requestedAt: storageReq.createdAt,
                     status: 'pending'
                 }
             });
@@ -483,6 +500,11 @@ router.post('/request-storage', authMiddleware, async (req, res) => {
                 io.to(admin.userId).emit('NOTIFICATION_ADDED', notif);
                 io.to(admin.userId).emit('STORAGE_REQUEST_UPDATED', storageReq);
             }
+        }
+
+        if (io) {
+            io.to(user.userId).emit('NOTIFICATION_ADDED', userNotif);
+            io.to(user.userId).emit('STORAGE_REQUEST_UPDATED', storageReq);
         }
 
         res.json({ message: 'Storage request sent successfully.', request: storageReq });
