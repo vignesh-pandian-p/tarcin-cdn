@@ -8,6 +8,8 @@ const path = require('path');
 
 // Keep ONLY ONE instance of User and the middleware
 const User = require('../models/User');
+const Notification = require('../models/Notification');
+const StorageRequest = require('../models/StorageRequest');
 const authMiddleware = require('../middleware/auth');
 
 const speakeasy = require('speakeasy');
@@ -425,6 +427,78 @@ router.post('/2fa/login', loginLimiter, async (req, res) => {
             return res.status(401).json({ message: 'Login session expired. Please login again.' });
         }
         console.error('2FA Login error:', err);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
+// ─── POST /api/auth/request-storage ────────────────────────────────────────────────
+// Allows a user to request additional storage quota.
+router.post('/request-storage', authMiddleware, async (req, res) => {
+    try {
+        const { amountMB, reason } = req.body;
+        if (!amountMB || isNaN(amountMB) || amountMB <= 0 || !Number.isInteger(Number(amountMB))) {
+            return res.status(400).json({ message: 'Valid positive integer in MB is required.' });
+        }
+
+        // Prevent duplicate pending requests
+        const existingPending = await StorageRequest.findOne({ userId: req.user.userId, status: 'Pending' });
+        if (existingPending) {
+            return res.status(400).json({ message: 'You already have a pending storage request.' });
+        }
+
+        const user = await User.findOne({ userId: req.user.userId });
+        if (!user) return res.status(404).json({ message: 'User not found' });
+
+        const currentQuotaMB = Math.floor(user.quotaBytes / (1024 * 1024));
+
+        const storageReq = await StorageRequest.create({
+            userId: user.userId,
+            username: user.username,
+            currentQuotaMB,
+            requestedQuotaMB: Number(amountMB),
+            reason: reason || ''
+        });
+
+        // Find all admins
+        const admins = await User.find({ role: 'admin' });
+        const io = req.app.get('io');
+        
+        // Notify each admin
+        for (const admin of admins) {
+            const notif = await Notification.create({
+                userId: admin.userId,
+                title: 'Storage Increase Request',
+                message: `${user.username} has requested an additional ${amountMB} MB of storage. You can manage this from the Storage Requests tab.`,
+                type: 'SYSTEM',
+                metadata: {
+                    storageRequestId: storageReq._id,
+                    requestingUserId: user.userId,
+                    requestingUsername: user.username,
+                    requestedMB: Number(amountMB),
+                    status: 'pending'
+                }
+            });
+
+            if (io) {
+                io.to(admin.userId).emit('NOTIFICATION_ADDED', notif);
+                io.to(admin.userId).emit('STORAGE_REQUEST_UPDATED', storageReq);
+            }
+        }
+
+        res.json({ message: 'Storage request sent successfully.', request: storageReq });
+    } catch (err) {
+        console.error('Request storage error:', err);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
+// ─── GET /api/auth/storage-requests ───────────────────────────────────────────
+router.get('/storage-requests', authMiddleware, async (req, res) => {
+    try {
+        const requests = await StorageRequest.find({ userId: req.user.userId }).sort({ createdAt: -1 });
+        res.json(requests);
+    } catch (err) {
+        console.error('Get storage requests error:', err);
         res.status(500).json({ message: 'Server error' });
     }
 });

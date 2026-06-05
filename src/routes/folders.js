@@ -99,8 +99,12 @@ router.get('/', authMiddleware, workspaceAuth('Viewer'), cacheMiddleware(300, (r
     const workspaceId = req.query.workspaceId && req.query.workspaceId !== 'null' ? req.query.workspaceId : null;
     const scope = workspaceId || req.user.userId;
     const searchQuery = req.query.search || '';
+    const type = req.query.type || '';
+    const location = req.query.location || '';
+    const dateModified = req.query.dateModified || '';
+    const favouriteIds = req.query.favouriteIds || '';
     
-    const key = `cache:folders:${scope}:${parentId}:${searchQuery}`;
+    const key = `cache:folders:${scope}:${parentId}:${searchQuery}:${type}:${location}:${dateModified}:${favouriteIds}`;
     
     // Track this key in a set for easy bulk invalidation later
     trackKeyInSet(`keys:folders:${scope}`, key, 300);
@@ -110,13 +114,43 @@ router.get('/', authMiddleware, workspaceAuth('Viewer'), cacheMiddleware(300, (r
         const parentId = req.query.parentId || null;
         const workspaceId = req.query.workspaceId;
         
+        const type = req.query.type;
+        const location = req.query.location;
+        const dateModified = req.query.dateModified;
+        const favouriteIds = req.query.favouriteIds;
+
+        // If a specific file type is requested, don't return folders
+        if (type && type !== 'Any' && type !== 'Folders') {
+            return res.json({ folders: [] });
+        }
+
         const filter = {
             isTrashed: { $ne: true }
         };
 
+        if (location === 'In bin') {
+            filter.isTrashed = true;
+        } else if (location === 'Favourites' && favouriteIds) {
+            filter._id = { $in: favouriteIds.split(',') };
+        }
+
+        if (dateModified && dateModified !== 'Any time') {
+            const now = new Date();
+            let startDate = new Date();
+            if (dateModified === 'Today') startDate.setHours(0,0,0,0);
+            else if (dateModified === 'Last 7 days') startDate.setDate(now.getDate() - 7);
+            else if (dateModified === 'Last 30 days') startDate.setDate(now.getDate() - 30);
+            else if (dateModified === 'This year') startDate = new Date(now.getFullYear(), 0, 1);
+            filter.updatedAt = { $gte: startDate };
+        }
+
         const searchQuery = req.query.search;
-        if (searchQuery) {
-            filter.name = { $regex: searchQuery, $options: 'i' };
+        const isAdvancedSearch = (searchQuery) || (type && type !== 'Any') || (location && location !== 'Anywhere') || (dateModified && dateModified !== 'Any time');
+
+        if (isAdvancedSearch) {
+            if (searchQuery) {
+                filter.name = { $regex: searchQuery, $options: 'i' };
+            }
         } else {
             filter.parentId = parentId === 'null' || !parentId ? null : parentId;
         }

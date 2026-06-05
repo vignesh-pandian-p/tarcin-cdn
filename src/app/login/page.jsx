@@ -80,7 +80,7 @@ router.push('/dashboard')
           <div className="login-brand">
             {/* NOTE: You will need to copy your tarcin-cdn-logo.svg into the next-frontend/public folder! */}
             <img src="/tarcin-cdn-logo.svg" alt="Tarcin" className="login-brand-img" />
-            <span className="login-brand-name">TarcinCDN2</span>
+            <span className="login-brand-name">TarcinCDN</span>
           </div>
 
           <div className="login-hero">
@@ -110,10 +110,7 @@ router.push('/dashboard')
             </div>
           </div>
 
-          <div className="login-company-note">
-            <SmartToyIcon sx={{ fontSize: 14 }} />
-            Pioneering intelligent machines, IoT ecosystems & AI-powered educational platforms.
-          </div>
+          
         </div>
       </div>
 

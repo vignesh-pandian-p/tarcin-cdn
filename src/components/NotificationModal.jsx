@@ -1,5 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react'
 import Link from 'next/link'
+import api from '../api/axios'
+import { toast } from 'react-hot-toast'
 
 import { useNotificationStore } from '../stores/useNotificationStore'
 
@@ -60,8 +62,8 @@ const TYPE_CONFIG = {
 }
 
 export default function NotificationModal({ onClose }) {
-  const { notifications, markAsRead, markAllAsRead, deleteNotification } = useNotificationStore()
-  const [tab, setTab] = useState('All')
+  const { notifications, markAsRead, markAllAsRead, deleteNotification, updateNotification } = useNotificationStore()
+  const [tab, setTab] = useState('Unread')
   const [search, setSearch] = useState('')
   const [selectedId, setSelectedId] = useState(null)
 
@@ -69,6 +71,9 @@ export default function NotificationModal({ onClose }) {
     notifications.find(n => n._id === selectedId),
     [notifications, selectedId]
   )
+
+  useEffect(() => {
+  }, [selectedId, selectedNotification])
 
   const filtered = useMemo(() => {
     let res = notifications
@@ -340,7 +345,8 @@ export default function NotificationModal({ onClose }) {
                       <div style={{ color: '#1e293b', fontWeight: 500, textAlign: 'right' }}>{formatDate(n.createdAt)} ({timeAgo(n.createdAt)})</div>
                     </div>
                   </div>
-                  
+
+
                   {n.metadata?.workspaceId && (
                     <div style={{ marginBottom: '24px' }}>
                       <div style={{ fontSize: '13px', fontWeight: 700, color: '#1e293b', marginBottom: '12px' }}>Related Actions</div>

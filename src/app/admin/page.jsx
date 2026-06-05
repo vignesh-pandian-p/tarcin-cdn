@@ -537,11 +537,11 @@ export default function AdminView() {
 }
 
 const ADMIN_CSS = `
-  @import url('https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700;900&display=swap');
+  
   * { box-sizing: border-box; margin: 0; padding: 0; }
 
   .adm-app {
-    font-family: 'Roboto', sans-serif;
+    font-family: 'Ubuntu', sans-serif;
     background: #f0f5ff; color: #0f172a;
     min-height: 100vh; display: flex; flex-direction: column;
   }
@@ -565,7 +565,7 @@ const ADMIN_CSS = `
     display: flex; align-items: center; gap: 7px; padding: 7px 16px;
     background: #ffffff; color: #64748b; border: 1.5px solid #e2e8f0;
     border-radius: 10px; font-size: 13px; font-weight: 600; cursor: pointer;
-    font-family: 'Roboto', inherit; transition: all 0.15s;
+    font-family: 'Ubuntu', inherit; transition: all 0.15s;
   }
   .adm-btn-dashboard:hover { border-color: #2563eb; color: #2563eb; background: #f0f6ff; }
   .adm-user-pill { display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-radius: 24px; transition: background 0.15s; user-select: none; }
@@ -590,7 +590,7 @@ const ADMIN_CSS = `
     display: flex; align-items: center; gap: 9px;
     width: 100%; padding: 10px 14px; border-radius: 8px;
     background: none; border: none; color: #475569;
-    font-size: 14px; font-family: 'Roboto', inherit; font-weight: 500; cursor: pointer; text-align: left;
+    font-size: 14px; font-family: 'Ubuntu', inherit; font-weight: 500; cursor: pointer; text-align: left;
     transition: all 0.1s;
   }
   .adm-profile-dd-item:hover { background: #f0f5ff; color: #0f172a; }
@@ -615,7 +615,7 @@ const ADMIN_CSS = `
     display: flex; align-items: center; gap: 8px;
     padding: 9px 18px; border-radius: 10px; border: 1.5px solid #e2e8f0;
     background: #ffffff; color: #64748b; font-size: 13.5px; font-weight: 600;
-    cursor: pointer; font-family: 'Roboto', inherit; transition: all 0.15s;
+    cursor: pointer; font-family: 'Ubuntu', inherit; transition: all 0.15s;
   }
   .adm-tab:hover { border-color: #2563eb; color: #2563eb; background: #f0f6ff; }
   .adm-tab.active { background: #2563eb; border-color: #2563eb; color: #fff; box-shadow: 0 4px 12px rgba(37,99,235,0.25); }
@@ -626,7 +626,7 @@ const ADMIN_CSS = `
     display: flex; align-items: center; gap: 7px; padding: 9px 20px;
     background: #2563eb; color: #fff; border: none; border-radius: 10px;
     font-size: 13.5px; font-weight: 700; cursor: pointer;
-    font-family: 'Roboto', inherit; transition: all 0.15s;
+    font-family: 'Ubuntu', inherit; transition: all 0.15s;
     box-shadow: 0 4px 12px rgba(37,99,235,0.25);
   }
   .adm-btn-primary:hover { background: #1d4ed8; transform: translateY(-1px); }
@@ -713,7 +713,7 @@ const ADMIN_CSS = `
   .adm-modal-input {
     width: 100%; padding: 10px 14px; background: #f8faff;
     border: 1.5px solid #e2e8f0; color: #0f172a; border-radius: 9px;
-    font-size: 14px; font-family: 'Roboto', inherit; outline: none;
+    font-size: 14px; font-family: 'Ubuntu', inherit; outline: none;
     transition: border-color 0.15s; -webkit-appearance: none;
   }
   .adm-modal-input:focus { border-color: #2563eb; background: #fff; }
@@ -722,7 +722,7 @@ const ADMIN_CSS = `
   .adm-modal-btn {
     display: inline-flex; align-items: center; gap: 6px;
     padding: 9px 20px; border-radius: 9px; font-size: 14px;
-    font-weight: 700; cursor: pointer; border: none; font-family: 'Roboto', inherit;
+    font-weight: 700; cursor: pointer; border: none; font-family: 'Ubuntu', inherit;
     transition: all 0.15s;
   }
   .adm-modal-btn.primary { background: #2563eb; color: #fff; box-shadow: 0 4px 12px rgba(37,99,235,0.25); }

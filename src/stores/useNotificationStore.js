@@ -51,6 +51,14 @@ export const useNotificationStore = create((set, get) => ({
     }
   },
 
+  updateNotification: (id, updates) => {
+    set(state => ({
+      notifications: state.notifications.map(n => 
+        n._id === id ? { ...n, ...updates } : n
+      )
+    }))
+  },
+
   addNotification: (notification) => {
     set(state => ({
       notifications: [notification, ...state.notifications]

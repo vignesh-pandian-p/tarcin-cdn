@@ -22,7 +22,7 @@ import toast from 'react-hot-toast'
 import { useRouter } from 'next/navigation'
 
 const MODAL_CSS = `
-  @import url('https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700;900&display=swap');
+  
   .ws-overlay { position: fixed; inset: 0; background: rgba(15,23,42,0.5); z-index: 2000; display: flex; align-items: center; justify-content: center; padding: 16px; backdrop-filter: blur(4px); }
   .ws-modal { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 20px; width: 440px; max-width: 100%; box-shadow: 0 24px 60px rgba(15,23,42,0.15); animation: wsIn 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards; display: flex; flex-direction: column; overflow: hidden; }
   @keyframes wsIn { from { opacity: 0; transform: scale(0.96) translateY(24px); } to { opacity: 1; transform: none; } }
@@ -31,7 +31,7 @@ const MODAL_CSS = `
   .ws-close-btn { width: 30px; height: 30px; border-radius: 7px; background: #f0f5ff; border: none; color: #64748b; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: all 0.15s; }
   .ws-close-btn:hover { background: #fef2f2; color: #dc2626; }
   .ws-tabs { display: flex; gap: 2px; padding: 10px 22px 0; border-bottom: 1px solid #e2e8f0; flex-shrink: 0; }
-  .ws-tab { padding: 9px 16px; font-size: 13px; font-weight: 600; color: #64748b; background: none; border: none; border-bottom: 2px solid transparent; cursor: pointer; font-family: 'Roboto', inherit; display: flex; align-items: center; gap: 6px; margin-bottom: -1px; transition: all 0.15s; }
+  .ws-tab { padding: 9px 16px; font-size: 13px; font-weight: 600; color: #64748b; background: none; border: none; border-bottom: 2px solid transparent; cursor: pointer; font-family: 'Ubuntu', inherit; display: flex; align-items: center; gap: 6px; margin-bottom: -1px; transition: all 0.15s; }
   .ws-tab:hover { color: #1e293b; }
   .ws-tab.active { color: #2563eb; border-bottom-color: #2563eb; }
   .ws-body { flex: 1; overflow-y: auto; padding: 22px; display: flex; flex-direction: column; gap: 18px; }
@@ -39,11 +39,11 @@ const MODAL_CSS = `
   .ws-body::-webkit-scrollbar-thumb { background: #e2e8f0; border-radius: 2px; }
   .ws-section { background: #f8faff; border: 1.5px solid #e2e8f0; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
   .ws-section-title { font-size: 13px; font-weight: 700; color: #64748b; display: flex; align-items: center; gap: 7px; }
-  .ws-input { width: 100%; padding: 10px 14px; background: #ffffff; border: 1.5px solid #e2e8f0; color: #0f172a; border-radius: 9px; font-size: 14px; font-family: 'Roboto', inherit; outline: none; transition: border-color 0.15s; }
+  .ws-input { width: 100%; padding: 10px 14px; background: #ffffff; border: 1.5px solid #e2e8f0; color: #0f172a; border-radius: 9px; font-size: 14px; font-family: 'Ubuntu', inherit; outline: none; transition: border-color 0.15s; }
   .ws-input:focus { border-color: #2563eb; background: #fff; }
   .ws-input::placeholder { color: #94a3b8; }
-  .ws-select { width: 100%; padding: 9px 14px; background: #ffffff; border: 1.5px solid #e2e8f0; color: #0f172a; border-radius: 9px; font-size: 13px; font-family: 'Roboto', inherit; outline: none; cursor: pointer; }
-  .ws-btn { display: inline-flex; align-items: center; gap: 6px; padding: 9px 20px; border-radius: 9px; font-size: 13.5px; font-weight: 700; cursor: pointer; border: none; font-family: 'Roboto', inherit; transition: all 0.15s; }
+  .ws-select { width: 100%; padding: 9px 14px; background: #ffffff; border: 1.5px solid #e2e8f0; color: #0f172a; border-radius: 9px; font-size: 13px; font-family: 'Ubuntu', inherit; outline: none; cursor: pointer; }
+  .ws-btn { display: inline-flex; align-items: center; gap: 6px; padding: 9px 20px; border-radius: 9px; font-size: 13.5px; font-weight: 700; cursor: pointer; border: none; font-family: 'Ubuntu', inherit; transition: all 0.15s; }
   .ws-btn-primary { background: #2563eb; color: #fff; box-shadow: 0 4px 12px rgba(37,99,235,0.25); }
   .ws-btn-primary:hover { background: #1d4ed8; }
   .ws-btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }

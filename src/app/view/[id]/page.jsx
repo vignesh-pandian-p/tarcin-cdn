@@ -20,14 +20,11 @@ export default function ViewAssetPage() {
   const viewTracked = useRef(false)  // guard: track at most ONE view per page mount
 
   // Track view ONCE per mount — separate from the auth-dependent loader
-  // so that re-runs due to authStore.token changes don't inflate the count
   useEffect(() => {
     if (!id || viewTracked.current) return
-    const token = typeof window !== 'undefined' ? localStorage.getItem('cdn_token') : null
-    if (!token) return
     viewTracked.current = true
     api.post(`/images/track-view/${id}`).catch(() => {})
-  }, [id])  // only runs when id changes, never re-runs due to auth
+  }, [id])
 
   useEffect(() => {
     if (!id) return
@@ -150,7 +147,7 @@ export default function ViewAssetPage() {
   if (!viewer) return null
 
   return (
-    <div style={{ height: '100vh', display: 'flex', flexDirection: 'column', background: '#f0f5ff', fontFamily: '"Roboto", sans-serif' }}>
+    <div style={{ height: '100vh', display: 'flex', flexDirection: 'column', background: '#f0f5ff', fontFamily: '"Ubuntu", sans-serif' }}>
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 24px', background: '#fff', borderBottom: '1px solid #e2e8f0' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>

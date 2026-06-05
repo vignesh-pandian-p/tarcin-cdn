@@ -238,11 +238,11 @@ export default function TrashView() {
 }
 
 const TRASH_CSS = `
-  @import url('https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700;900&display=swap');
+  
   * { box-sizing: border-box; margin: 0; padding: 0; }
 
   .tr-app {
-    font-family: 'Roboto', sans-serif;
+    font-family: 'Ubuntu', sans-serif;
     background: #f0f5ff; color: #0f172a;
     min-height: 100vh; display: flex; flex-direction: column;
   }
@@ -266,7 +266,7 @@ const TRASH_CSS = `
     display: flex; align-items: center; gap: 7px; padding: 7px 16px;
     background: #ffffff; color: #64748b; border: 1.5px solid #e2e8f0;
     border-radius: 10px; font-size: 13px; font-weight: 600; cursor: pointer;
-    font-family: 'Roboto', inherit; transition: all 0.15s;
+    font-family: 'Ubuntu', inherit; transition: all 0.15s;
   }
   .tr-btn-back:hover { border-color: #2563eb; color: #2563eb; background: #f0f6ff; }
   .tr-user-pill { display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-radius: 24px; transition: background 0.15s; user-select: none; }
@@ -291,7 +291,7 @@ const TRASH_CSS = `
     display: flex; align-items: center; gap: 9px;
     width: 100%; padding: 10px 14px; border-radius: 8px;
     background: none; border: none; color: #475569;
-    font-size: 14px; font-family: 'Roboto', inherit; font-weight: 500; cursor: pointer; text-align: left;
+    font-size: 14px; font-family: 'Ubuntu', inherit; font-weight: 500; cursor: pointer; text-align: left;
     transition: all 0.1s;
   }
   .tr-profile-dd-item:hover { background: #f0f5ff; color: #0f172a; }
@@ -309,21 +309,21 @@ const TRASH_CSS = `
     background: #fef2f2; color: #dc2626;
     border: 1.5px solid #fecaca; border-radius: 10px;
     font-size: 13.5px; font-weight: 700; cursor: pointer;
-    font-family: 'Roboto', inherit; transition: all 0.15s; flex-shrink: 0;
+    font-family: 'Ubuntu', inherit; transition: all 0.15s; flex-shrink: 0;
   }
   .tr-btn-empty:hover { background: #fee2e2; border-color: #dc2626; transform: translateY(-1px); }
   .tr-btn-dash {
     display: inline-flex; align-items: center; gap: 7px; padding: 9px 24px;
     background: #2563eb; color: #fff; border: none; border-radius: 10px;
     font-size: 14px; font-weight: 700; cursor: pointer;
-    font-family: 'Roboto', inherit; transition: all 0.15s;
+    font-family: 'Ubuntu', inherit; transition: all 0.15s;
     box-shadow: 0 4px 14px rgba(37,99,235,0.25); margin-top: 8px;
   }
   .tr-btn-dash:hover { background: #1d4ed8; }
   .tr-btn-back-ghost {
     display: inline-flex; align-items: center; padding: 8px 18px;
     background: #f0f5ff; color: #64748b; border: 1.5px solid #e2e8f0; border-radius: 9px;
-    font-size: 14px; cursor: pointer; font-family: 'Roboto', inherit;
+    font-size: 14px; cursor: pointer; font-family: 'Ubuntu', inherit;
     transition: all 0.15s; margin-top: 10px;
   }
   .tr-btn-back-ghost:hover { color: #1e293b; background: #e2e8f0; }
@@ -351,7 +351,7 @@ const TRASH_CSS = `
     padding: 7px 14px; border-radius: 8px;
     background: #f0f6ff; border: none; color: #2563eb;
     cursor: pointer; font-size: 12.5px; font-weight: 600;
-    font-family: 'Roboto', inherit; transition: all 0.15s;
+    font-family: 'Ubuntu', inherit; transition: all 0.15s;
   }
   .tr-icon-btn:hover { background: #2563eb; color: #fff; }
   .tr-icon-btn.danger { color: #dc2626; background: #fef2f2; }

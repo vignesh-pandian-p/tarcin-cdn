@@ -1,0 +1,129 @@
+--- src/app/dashboard/page.jsx
++++ src/app/dashboard/page.jsx
+@@ -1312,9 +1561,9 @@ const DashboardView = () => {
+             )}
+ 
+             {/* Search result indicator */}
+-            {!showFavourites && !showTrash && searchQuery.trim() && (
++            {!showFavourites && !showTrash && (searchQuery.trim() || advancedFilters.type !== 'Any' || advancedFilters.location !== 'Anywhere' || advancedFilters.dateModified !== 'Any time') && (
+               <div style={{ padding: '8px 20px', fontSize: '12.5px', color: '#334155', borderBottom: '1px solid #e8eef6', background: '#f8faff', flexShrink: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
+-                <SearchIcon sx={{ fontSize: 13 }} /> Showing results for <strong style={{ color: '#0f172a' }}>"{ searchQuery}"</strong>
++                <SearchIcon sx={{ fontSize: 13 }} /> Showing results for <strong style={{ color: '#0f172a' }}>"{searchQuery || 'Advanced Search'}"</strong>
+                 <span style={{ color: '#475569' }}>??? {sortedFolders.length} folders, {sortedImages.length} files</span>
+               </div>
+             )}
+@@ -1449,14 +1782,14 @@ const DashboardView = () => {
+                     <div className="tcdn-section-title"><StarIcon sx={{ fontSize: 18, color: '#f59e0b' }} /> Favourites</div>
+                     {favourites.length > 0 && <span style={{ fontSize: '12px', color: '#334155' }}>{favourites.length} item{favourites.length !== 1 ? 's' : ''}</span>}
+                   </div>
+-                  {favourites.length === 0 ? (
++                  {filteredFavourites.length === 0 ? (
+                     <div className="tcdn-empty" style={{ height: '40vh' }}>
+                       <StarIcon sx={{ fontSize: 52, color: '#4b6492' }} /><h3 className="tcdn-empty-title">No favourites yet</h3>
+                       <p className="tcdn-empty-sub">Use the ?????? menu on any folder or file to star it here</p>
+                     </div>
+                   ) : (
+                     <div className="tcdn-favourites-grid">
+-                      {favourites.map((fav, idx) => (
++                      {filteredFavourites.map((fav, idx) => (
+                         <div key={fav._id + '_' + idx} className="tcdn-fav-card" onClick={() => {
+                           if (fav.type === 'folder') {
+                             explorerStore.navigateTo(fav._id, fav.name); setShowFavourites(false)
+@@ -2140,22 +2566,84 @@ const DashboardView = () => {
+                   </div>
+                 )}
+                 {modal.viewer.type==='html-doc'&&<iframe srcDoc={modal.viewer.content} style={{width:'100%',height:'100%',border:'none',background:'#fff'}} title={modal.viewer.title} sandbox="allow-scripts"/>}
+-                {modal.viewer.type==='converting'&&<div style={{textAlign:'center',color:'#334155'}}><AutorenewIcon className="spin" sx={{ fontSize: 48, color:'#2563eb' }} /></div>}
+-                {modal.viewer.type==='error'&&<div style={{textAlign:'center',color:'#f87171'}}><ErrorIcon sx={{ fontSize: 48 }} /><div style={{marginTop:'12px',fontWeight:600}}>Preview unavailable</div><div style={{fontSize:'13px',marginTop:'8px',opacity:0.8}}>{modal.viewer.content}</div><a href={modal.viewer.downloadUrl} download className="tcdn-modal-btn primary" style={{marginTop:'16px',textDecoration:'none',display:'inline-flex'}}>Download instead</a></div>}
+-                {modal.viewer.type==='zip'&&modal.viewer.zipData&&(
+-                  <div style={{width:'100%',height:'100%',overflow:'auto',background:'#f8faff',textAlign:'left'}}>
+-                    <div style={{padding:'12px 20px',background:'#0f1829',borderBottom:'1px solid #1e2d4a',fontSize:'12px',color:'#475569'}}>
+-                      <strong style={{color:'#e2e8f0'}}>Contents of {modal.viewer.zipData.filename}</strong> ?? {modal.viewer.zipData.totalEntries} items, {formatSize(modal.viewer.zipData.totalSize)}
++          </div>
++        )}
++        {/* STORAGE REQUEST MODAL */}
++        {storageModal.isOpen && (
++          <div className="tcdn-modal-overlay" onClick={() => setStorageModal(p => ({...p, isOpen: false}))}>
++            <div className="tcdn-modal" onClick={e => e.stopPropagation()}>
++              <div className="tcdn-modal-head" style={{ justifyContent: 'space-between' }}>
++                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
++                  <CloudIcon sx={{ fontSize: 18, color: '#2563eb' }} />
++                  Request More Storage
++                </div>
++                <CloseIcon sx={{ fontSize: 18, color: '#64748b', cursor: 'pointer' }} onClick={() => setStorageModal(p => ({...p, isOpen: false}))} />
++              </div>
++              <div className="tcdn-modal-body">
++                <div style={{ marginBottom: '16px', padding: '12px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
++                  <div style={{ fontSize: '12px', color: '#64748b', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Current Quota</div>
++                  <div style={{ fontSize: '18px', fontWeight: 700, color: '#1e293b', marginTop: '4px' }}>{formatSize(authStore.user?.quotaBytes)}</div>
++                </div>
++
++                <div className="tcdn-modal-sub" style={{ marginBottom: '8px', fontWeight: 500 }}>Enter the additional storage quota you need:</div>
++                <div className="tcdn-modal-input-wrap" style={{ marginBottom: '16px' }}>
++                  <input type="number" min="1" step="1" value={storageModal.amountMB} onChange={e => setStorageModal(p => ({...p, amountMB: e.target.value}))} placeholder="Amount in MB" />
++                  <span>MB</span>
++                </div>
++
++                <div className="tcdn-modal-sub" style={{ marginBottom: '8px', fontWeight: 500 }}>Reason for request (Optional):</div>
++                <textarea 
++                  value={storageModal.reason} 
++                  onChange={e => setStorageModal(p => ({...p, reason: e.target.value}))} 
++                  placeholder="E.g., I need more space for a new project..."
++                  style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #cbd5e1', outline: 'none', resize: 'vertical', minHeight: '80px', fontFamily: 'inherit', fontSize: '14px', boxSizing: 'border-box' }}
++                />
++              </div>
++              <div className="tcdn-modal-foot">
++                <button className="tcdn-modal-btn ghost" onClick={() => setStorageModal(p => ({...p, isOpen: false}))}>Cancel</button>
++                <button className="tcdn-modal-btn primary" onClick={handleRequestStorage} disabled={isRequestingStorage}>
++                  {isRequestingStorage ? <div className="spin" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}><CloseIcon sx={{ fontSize: 16, opacity: 0 }} />...</div> : 'Submit Request'}
++                </button>
++              </div>
++            </div>
++          </div>
++        )}
++
++        {/* Admin Storage Action Modal */}
++        {adminStorageAction.reqId && (
++          <div className="tcdn-modal-overlay" onClick={() => setAdminStorageAction({ reqId: null, action: null })}>
++            <div className="tcdn-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: '440px' }}>
++              <div className="tcdn-modal-head" style={{ justifyContent: 'space-between', borderBottom: '1px solid #e2e8f0', paddingBottom: '16px' }}>
++                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: adminStorageAction.action === 'approve' ? '#16a34a' : '#dc2626', fontWeight: 700, fontSize: '16px' }}>
++                  {adminStorageAction.action === 'approve' ? 'Approve Storage Request' : 'Reject Storage Request'}
++                </div>
++                <CloseIcon sx={{ fontSize: 20, color: '#64748b', cursor: 'pointer' }} onClick={() => setAdminStorageAction({ reqId: null, action: null })} />
++              </div>
++              <div className="tcdn-modal-body" style={{ paddingTop: '20px' }}>
++                {adminStorageAction.action === 'approve' && (
++                  <div style={{ marginBottom: '20px' }}>
++                    <div className="tcdn-modal-sub" style={{ marginBottom: '8px', fontWeight: 600, color: '#475569' }}>Approved Quota (MB)</div>
++                    <div className="tcdn-modal-input-wrap">
++                      <input type="number" min="1" step="1" value={adminStorageQuota} onChange={e => setAdminStorageQuota(e.target.value)} className="tcdn-modal-input" autoFocus style={{ fontSize: '15px' }} />
++                      <span>MB</span>
+                     </div>
+-                    {modal.viewer.zipData.entries.map((entry,idx)=>(
+-                      <div key={idx} style={{display:'flex',alignItems:'center',gap:'10px',padding:'8px 20px',borderBottom:'1px solid #e8eef6',fontSize:'13px',color:entry.isDirectory?'#2563eb':'#1e293b'}}>
+-                        {entry.isDirectory?<FolderIcon sx={{ fontSize: 15, color: '#2563eb' }} />:<FileIcon size={15} extension={entry.name?.split('.').pop()} />}
+-                        <span style={{flex:1,fontFamily:'monospace',fontSize:'12px'}}>{entry.name}</span>
+-                        {!entry.isDirectory&&<span style={{fontSize:'11px',color:'#334155'}}>{formatSize(entry.size)}</span>}
+-                      </div>
+-                    ))}
+                   </div>
+                 )}
++                <div style={{ marginBottom: '8px' }}>
++                  <div className="tcdn-modal-sub" style={{ marginBottom: '8px', fontWeight: 600, color: '#475569' }}>Admin Remarks (Optional)</div>
++                  <textarea placeholder="Add a note for the user..." value={adminStorageRemarks} onChange={e => setAdminStorageRemarks(e.target.value)} className="tcdn-modal-input" style={{ width: '100%', minHeight: '80px', resize: 'vertical', fontSize: '14px', boxSizing: 'border-box' }} />
++                </div>
++              </div>
++              <div className="tcdn-modal-foot" style={{ borderTop: '1px solid #e2e8f0', paddingTop: '16px', marginTop: '12px' }}>
++                <button className="tcdn-modal-btn ghost" onClick={() => setAdminStorageAction({ reqId: null, action: null })}>Cancel</button>
++                <button 
++                  disabled={adminStorageProcessing} 
++                  onClick={() => handleAdminStorageAction(adminStorageAction.reqId, adminStorageAction.action)} 
++                  className="tcdn-modal-btn primary" 
++                  style={{ background: adminStorageAction.action === 'approve' ? '#16a34a' : '#dc2626', borderColor: adminStorageAction.action === 'approve' ? '#16a34a' : '#dc2626', opacity: adminStorageProcessing ? 0.7 : 1, color: '#fff' }}
++                >
++                  {adminStorageProcessing ? <div className="spin" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}><CloseIcon sx={{ fontSize: 16, opacity: 0 }} />...</div> : 'Confirm Action'}
++                </button>
+               </div>
+             </div>
+           </div>

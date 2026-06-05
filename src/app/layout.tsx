@@ -18,15 +18,19 @@ export default function RootLayout({
   return (
     <html lang="en">
       <head>
-      {/* Google Fonts: Roboto — optimized with font-display=swap to eliminate FOIT */}
+      {/* Local Fonts: Space Grotesk — optimized with font-display=swap to eliminate FOIT */}
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link
-          href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700;900&display=swap"
+          href="https://fonts.googleapis.com/css2?display=swap"
+          rel="stylesheet"
+        />
+        <link
+          href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200"
           rel="stylesheet"
         />
       </head>
-      <body style={{ fontFamily: "'Roboto', sans-serif" }}>
+      <body style={{ fontFamily: "'Ubuntu', sans-serif" }}>
         {/* Global Notifications */}
         <Toaster 
           position="top-right" 

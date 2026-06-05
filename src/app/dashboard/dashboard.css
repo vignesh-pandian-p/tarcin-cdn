@@ -1,5 +1,5 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
-.tcdn-app { font-family: 'Roboto', sans-serif; background: #f0f5ff; color: #0f172a; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+.tcdn-app { font-family: 'Ubuntu', sans-serif; background: #f0f5ff; color: #0f172a; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
 
 /* TOPBAR */
 .tcdn-topbar { height: 60px; background: #ffffff; border-bottom: 1px solid #e2e8f0; display: flex; align-items: center; padding: 0 20px 0 0; gap: 12px; flex-shrink: 0; z-index: 400; position: relative; }
@@ -22,17 +22,17 @@
 .tcdn-search-pill { position: absolute; left: 50%; transform: translateX(-50%); width: 100%; max-width: 440px; background: #f8faff; border: 1.5px solid #bfdbfe; border-radius: 24px; display: flex; align-items: center; gap: 8px; padding: 0 14px; height: 40px; transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1); animation: search-glow-pulse 3s infinite ease-in-out; }
 .tcdn-search-pill:hover { background: #ffffff; transform: translateX(-50%) translateY(-1px); }
 .tcdn-search-pill:focus-within { background: #ffffff; transform: translateX(-50%) translateY(-1px); animation: search-glow-focus 2s infinite ease-in-out; }
-.tcdn-search-pill input { flex: 1; background: none; border: none; outline: none; color: #0f172a; font-size: 13.5px; font-family: 'Roboto', inherit; }
+.tcdn-search-pill input { flex: 1; background: none; border: none; outline: none; color: #0f172a; font-size: 13.5px; font-family: 'Ubuntu', inherit; }
 .tcdn-search-pill input::placeholder { color: #334155; font-weight: 500; }.tcdn-topbar-right { display: flex; align-items: center; gap: 10px; margin-left: auto; }
 .tcdn-owner-badge { display: flex; align-items: center; gap: 7px; padding: 6px 14px; background: #f0f6ff; border: 1px solid #bfd9ff; color: #2563eb; border-radius: 20px; font-size: 12.5px; font-weight: 700; user-select: none; }
-.tcdn-btn-api { display: flex; align-items: center; gap: 7px; padding: 7px 14px; background: transparent; color: #334155; border: 1.5px solid #e2e8f0; border-radius: 20px; font-size: 13px; font-weight: 600; cursor: pointer; font-family: 'Roboto', inherit; transition: all 0.15s; }
+.tcdn-btn-api { display: flex; align-items: center; gap: 7px; padding: 7px 14px; background: transparent; color: #334155; border: 1.5px solid #e2e8f0; border-radius: 20px; font-size: 13px; font-weight: 600; cursor: pointer; font-family: 'Ubuntu', inherit; transition: all 0.15s; }
 .tcdn-btn-api:hover { border-color: #2563eb; color: #2563eb; background: #f0f6ff; }
 .tcdn-user-pill { display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-radius: 24px; transition: background 0.15s; user-select: none; cursor: pointer; position: relative; z-index: 401; }
 .tcdn-user-pill:hover { background: #f0f5ff; }
 .tcdn-avatar { width: 34px; height: 34px; border-radius: 50%; background: linear-gradient(135deg, #1d4ed8, #2563eb); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 14px; flex-shrink: 0; border: 2px solid #bfd9ff; }
 .tcdn-username { font-weight: 600; font-size: 14px; color: #1e293b; }
 .tcdn-profile-dropdown { position: absolute; top: calc(100% + 8px); right: 0; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 6px; min-width: 190px; z-index: 1000; box-shadow: 0 8px 32px rgba(15,23,42,0.12); animation: ddIn 0.15s ease; }
-.tcdn-profile-dd-item { display: flex; align-items: center; gap: 9px; width: 100%; padding: 10px 14px; border-radius: 8px; background: none; border: none; color: #334155; font-size: 14px; font-family: 'Roboto', inherit; font-weight: 500; cursor: pointer; text-align: left; transition: all 0.1s; }
+.tcdn-profile-dd-item { display: flex; align-items: center; gap: 9px; width: 100%; padding: 10px 14px; border-radius: 8px; background: none; border: none; color: #334155; font-size: 14px; font-family: 'Ubuntu', inherit; font-weight: 500; cursor: pointer; text-align: left; transition: all 0.1s; }
 .tcdn-profile-dd-item:hover { background: #f0f5ff; color: #0f172a; }
 .tcdn-profile-dd-item.danger:hover { background: #fef2f2; color: #dc2626; }
 .tcdn-profile-dd-divider { height: 1px; background: #e2e8f0; margin: 4px 0; }
@@ -61,7 +61,7 @@
 
 .tcdn-sidebar-section-label { font-size: 11px; font-weight: 700; color: #475569; letter-spacing: 0.5px; padding: 6px 10px 8px 10px; text-transform: uppercase; }
 .tcdn-sidebar-badge { margin-left: auto; background: #2563eb; color: #fff; font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 10px; min-width: 20px; text-align: center; }
-.tcdn-sidebar-item { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-radius: 10px; background: none; border: none; color: #334155; cursor: pointer; font-size: 13.5px; font-weight: 500; font-family: 'Roboto', inherit; width: 100%; text-align: left; transition: all 0.15s; animation: sideIn 0.4s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+.tcdn-sidebar-item { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-radius: 10px; background: none; border: none; color: #334155; cursor: pointer; font-size: 13.5px; font-weight: 500; font-family: 'Ubuntu', inherit; width: 100%; text-align: left; transition: all 0.15s; animation: sideIn 0.4s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
 .tcdn-sidebar-item:nth-child(1) { animation-delay: 0.05s; }
 .tcdn-sidebar-item:nth-child(2) { animation-delay: 0.08s; }
 .tcdn-sidebar-item:nth-child(3) { animation-delay: 0.11s; }
@@ -89,9 +89,9 @@
 .tcdn-breadcrumb-pill { display: flex; align-items: center; gap: 6px; background: #f8faff; border: 1.5px solid #e2e8f0; border-radius: 10px; padding: 9px 16px; font-size: 13.5px; color: #334155; flex: 1; min-width: 0; overflow: hidden; }
 .tcdn-breadcrumb-pill span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-.tcdn-btn-new { display: flex; align-items: center; gap: 7px; background: #2563eb; color: #fff; border: none; border-radius: 10px; padding: 9px 20px; font-size: 14px; font-weight: 700; cursor: pointer; font-family: 'Roboto', inherit; box-shadow: 0 4px 12px rgba(37,99,235,0.3); transition: all 0.15s; }
+.tcdn-btn-new { display: flex; align-items: center; gap: 7px; background: #2563eb; color: #fff; border: none; border-radius: 10px; padding: 9px 20px; font-size: 14px; font-weight: 700; cursor: pointer; font-family: 'Ubuntu', inherit; box-shadow: 0 4px 12px rgba(37,99,235,0.3); transition: all 0.15s; }
 .tcdn-btn-new:hover { background: #1d4ed8; transform: translateY(-1px); }
-.tcdn-btn-sort { display: flex; align-items: center; gap: 7px; background: #ffffff; color: #334155; border: 1.5px solid #e2e8f0; border-radius: 10px; padding: 9px 16px; font-size: 13.5px; font-weight: 600; cursor: pointer; font-family: 'Roboto', inherit; transition: all 0.15s; }
+.tcdn-btn-sort { display: flex; align-items: center; gap: 7px; background: #ffffff; color: #334155; border: 1.5px solid #e2e8f0; border-radius: 10px; padding: 9px 16px; font-size: 13.5px; font-weight: 600; cursor: pointer; font-family: 'Ubuntu', inherit; transition: all 0.15s; }
 .tcdn-btn-sort:hover { border-color: #2563eb; color: #2563eb; background: #f0f6ff; }
 
 /* DROPDOWNS */
@@ -101,7 +101,7 @@
 .tcdn-dropdown::-webkit-scrollbar { width: 4px; }
 .tcdn-dropdown::-webkit-scrollbar-thumb { background: #e2e8f0; border-radius: 2px; }
 .tcdn-dd-icon { width: 26px; height: 26px; border-radius: 6px; background: #f0f6ff; color: #2563eb; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.tcdn-dd-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 12px; border-radius: 9px; background: none; border: none; color: #334155; font-size: 13.5px; font-family: 'Roboto', sans-serif; font-weight: 500; cursor: pointer; text-align: left; transition: all 0.1s; }
+.tcdn-dd-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 12px; border-radius: 9px; background: none; border: none; color: #334155; font-size: 13.5px; font-family: 'Ubuntu', sans-serif; font-weight: 500; cursor: pointer; text-align: left; transition: all 0.1s; }
 .tcdn-dd-item:hover, .tcdn-dd-item.dd-active { background: #f0f5ff; color: #0f172a; }
 .tcdn-dd-section-label { font-size: 10px; font-weight: 700; color: #475569; letter-spacing: 1px; padding: 8px 12px 4px; text-transform: uppercase; }
 .tcdn-dd-divider { height: 1px; background: #e8eef6; margin: 6px 2px; }
@@ -123,7 +123,7 @@
 .tcdn-empty-illustration img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .tcdn-empty-title { font-size: 18px; font-weight: 700; color: #1e293b; }
 .tcdn-empty-sub { font-size: 13.5px; color: #334155; margin-bottom: 16px; }
-.tcdn-btn-upload-empty { display: flex; align-items: center; gap: 8px; background: #2563eb; color: #fff; border: none; border-radius: 10px; padding: 10px 26px; font-size: 14px; font-weight: 700; cursor: pointer; font-family: 'Roboto', inherit; transition: all 0.15s; box-shadow: 0 4px 12px rgba(37,99,235,0.3); }
+.tcdn-btn-upload-empty { display: flex; align-items: center; gap: 8px; background: #2563eb; color: #fff; border: none; border-radius: 10px; padding: 10px 26px; font-size: 14px; font-weight: 700; cursor: pointer; font-family: 'Ubuntu', inherit; transition: all 0.15s; box-shadow: 0 4px 12px rgba(37,99,235,0.3); }
 .tcdn-btn-upload-empty:hover { background: #1d4ed8; transform: translateY(-1px); }
 
 /* FAVOURITES */
@@ -167,7 +167,7 @@
 .tcdn-file-meta { font-size: 11px; color: #334155; margin-bottom: 8px; }
 .tcdn-file-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; overflow: hidden; max-height: 44px; }
 .tcdn-tag { background: #f0f6ff; color: #2563eb; font-size: 10.5px; padding: 2px 8px; border-radius: 4px; font-weight: 600; }
-.tcdn-copy-url { display: inline-flex; align-items: center; gap: 5px; background: #f0f6ff; color: #2563eb; border: none; border-radius: 6px; padding: 4px 10px; font-size: 11px; font-weight: 600; cursor: pointer; font-family: 'Roboto', inherit; transition: all 0.15s; }
+.tcdn-copy-url { display: inline-flex; align-items: center; gap: 5px; background: #f0f6ff; color: #2563eb; border: none; border-radius: 6px; padding: 4px 10px; font-size: 11px; font-weight: 600; cursor: pointer; font-family: 'Ubuntu', inherit; transition: all 0.15s; }
 .tcdn-copy-url:hover { background: #2563eb; color: #fff; }
 .tcdn-copy-url.copied { background: #dcfce7; color: #16a34a; }
 
@@ -177,7 +177,7 @@
 
 /* CONTEXT MENU */
 .tcdn-ctx-menu { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 5px; min-width: 175px; box-shadow: 0 12px 40px rgba(15,23,42,0.15); animation: ddIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards; outline: none; transform-origin: top right; }
-.tcdn-ctx-item { display: flex; align-items: center; gap: 9px; width: 100%; padding: 9px 12px; border-radius: 7px; background: none; border: none; color: #334155; font-size: 13px; font-family: 'Roboto', inherit; font-weight: 500; cursor: pointer; text-align: left; transition: all 0.1s; outline: none; }
+.tcdn-ctx-item { display: flex; align-items: center; gap: 9px; width: 100%; padding: 9px 12px; border-radius: 7px; background: none; border: none; color: #334155; font-size: 13px; font-family: 'Ubuntu', inherit; font-weight: 500; cursor: pointer; text-align: left; transition: all 0.1s; outline: none; }
 .tcdn-ctx-item:hover, .tcdn-ctx-item:focus { background: #f0f5ff; color: #1e293b; }
 .tcdn-ctx-item.danger:hover, .tcdn-ctx-item.danger:focus { background: #fef2f2; color: #dc2626; }
 .tcdn-ctx-divider { height: 1px; background: #e8eef6; margin: 4px 2px; }
@@ -238,30 +238,148 @@
 
 /* MODALS */
 .tcdn-modal-overlay { position: fixed; inset: 0; background: rgba(15,23,42,0.5); z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 16px; backdrop-filter: blur(4px); }
-.tcdn-modal { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 18px; width: 420px; max-width: 100%; box-shadow: 0 24px 60px rgba(15,23,42,0.15); animation: modalIn 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards; display: flex; flex-direction: column; font-family: 'Roboto', sans-serif; will-change: transform, opacity; }
+.tcdn-modal { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 18px; width: 420px; max-width: 100%; box-shadow: 0 24px 60px rgba(15,23,42,0.15); animation: modalIn 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards; display: flex; flex-direction: column; font-family: 'Ubuntu', sans-serif; will-change: transform, opacity; }
 @keyframes modalIn { from { opacity: 0; transform: scale(0.96) translateY(24px); } to { opacity: 1; transform: none; } }
-.tcdn-modal-head { display: flex; align-items: center; gap: 10px; padding: 18px 22px; border-bottom: 1px solid #e2e8f0; font-size: 15px; font-weight: 700; color: #1e293b; flex-shrink: 0; font-family: 'Roboto', sans-serif; }
+.tcdn-modal-head { display: flex; align-items: center; gap: 10px; padding: 18px 22px; border-bottom: 1px solid #e2e8f0; font-size: 15px; font-weight: 700; color: #1e293b; flex-shrink: 0; font-family: 'Ubuntu', sans-serif; }
 .tcdn-modal-body { padding: 20px 22px; display: flex; flex-direction: column; gap: 12px; }
 .tcdn-modal-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 16px 22px; border-top: 1px solid #e2e8f0; flex-shrink: 0; }
-.tcdn-modal-input { width: 100%; padding: 10px 14px; background: #f8faff; border: 1.5px solid #e2e8f0; color: #0f172a; border-radius: 9px; font-size: 14px; font-family: 'Roboto', inherit; outline: none; transition: border-color 0.15s; }
+.tcdn-modal-input { width: 100%; padding: 10px 14px; background: #f8faff; border: 1.5px solid #e2e8f0; color: #0f172a; border-radius: 9px; font-size: 14px; font-family: 'Ubuntu', inherit; outline: none; transition: border-color 0.15s; }
 .tcdn-modal-input:focus { border-color: #2563eb; background: #fff; }
 .tcdn-modal-input-wrap { display: flex; align-items: center; width: 100%; background: #f8faff; border: 1.5px solid #e2e8f0; border-radius: 9px; overflow: hidden; transition: border-color 0.15s; }
 .tcdn-modal-input-wrap:focus-within { border-color: #2563eb; background: #fff; }
-.tcdn-modal-input-wrap input { flex: 1; padding: 10px 14px; background: transparent; border: none; color: #0f172a; font-size: 14px; font-family: 'Roboto', inherit; outline: none; }
-.tcdn-modal-input-wrap span { padding-right: 14px; color: #334155; font-size: 14px; font-weight: 500; font-family: 'Roboto', inherit; }
+.tcdn-modal-input-wrap input { flex: 1; padding: 10px 14px; background: transparent; border: none; color: #0f172a; font-size: 14px; font-family: 'Ubuntu', inherit; outline: none; }
+.tcdn-modal-input-wrap span { padding-right: 14px; color: #334155; font-size: 14px; font-weight: 500; font-family: 'Ubuntu', inherit; }
 .tcdn-modal-error { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #dc2626; }
 .tcdn-modal-sub { font-size: 13px; color: #334155; }
-.tcdn-modal-btn { display: inline-flex; align-items: center; gap: 6px; padding: 9px 20px; border-radius: 9px; font-size: 14px; font-weight: 700; cursor: pointer; border: none; font-family: 'Roboto', inherit; transition: all 0.15s; }
+.tcdn-modal-btn { display: inline-flex; align-items: center; gap: 6px; padding: 9px 20px; border-radius: 9px; font-size: 14px; font-weight: 700; cursor: pointer; border: none; font-family: 'Ubuntu', inherit; transition: all 0.15s; }
 .tcdn-modal-btn.primary { background: #2563eb; color: #fff; box-shadow: 0 4px 12px rgba(37,99,235,0.25); }
 .tcdn-modal-btn.primary:hover { background: #1d4ed8; }
 .tcdn-modal-btn.ghost { background: #f0f5ff; color: #334155; border: 1.5px solid #e2e8f0; }
 .tcdn-modal-btn.ghost:hover { background: #e2e8f0; color: #1e293b; }
 .tcdn-modal-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .tcdn-folder-list { display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow-y: auto; }
-.tcdn-folder-option { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 8px; background: #f8faff; border: 1.5px solid transparent; color: #334155; font-size: 13px; font-family: 'Roboto', inherit; cursor: pointer; text-align: left; transition: all 0.1s; }
+.tcdn-folder-option { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 8px; background: #f8faff; border: 1.5px solid transparent; color: #334155; font-size: 13px; font-family: 'Ubuntu', inherit; cursor: pointer; text-align: left; transition: all 0.1s; }
 .tcdn-folder-option:hover { border-color: #e2e8f0; color: #1e293b; }
 .tcdn-folder-option.active { border-color: #2563eb; background: #f0f6ff; color: #2563eb; }
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .tcdn-modal-body::-webkit-scrollbar, .tcdn-folder-list::-webkit-scrollbar, .tcdn-sidebar::-webkit-scrollbar { width: 4px; }
 .tcdn-modal-body::-webkit-scrollbar-thumb, .tcdn-folder-list::-webkit-scrollbar-thumb, .tcdn-sidebar::-webkit-scrollbar-thumb { background: #e2e8f0; border-radius: 2px; }
+
+
+
+@keyframes fadeInUp {
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* PREMIUM RECENT CARDS */
+.tcdn-recent-card {
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  border-radius: 16px;
+  overflow: hidden;
+  position: relative;
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -1px rgba(0, 0, 0, 0.03);
+}
+
+.tcdn-recent-card:hover {
+  transform: translateY(-6px) scale(1.01);
+  border-color: #93c5fd;
+  box-shadow: 0 20px 25px -5px rgba(37, 99, 235, 0.15), 0 10px 10px -5px rgba(37, 99, 235, 0.04);
+}
+
+.tcdn-recent-card .tcdn-file-thumb {
+  border-bottom: 1px solid #f1f5f9;
+  background: #f8fafc;
+}
+
+.tcdn-recent-card .tcdn-file-card-bottom {
+  background: transparent;
+  padding: 14px 16px;
+}
+
+.tcdn-recent-card .tcdn-file-name {
+  font-weight: 700;
+  font-size: 13.5px;
+  color: #0f172a;
+}
+
+.tcdn-recent-card .tcdn-time-badge {
+  display: inline-block;
+  background: #e0e7ff;
+  color: #4338ca;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 10px;
+  margin-top: 6px;
+  margin-bottom: 2px;
+}
+
+
+/* GOOGLE DRIVE STYLE CARDS */
+.tcdn-gd-card {
+  background: #ffffff;
+  border: 1px solid #c7c7c7;
+  border-radius: 8px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition: all 0.2s ease;
+  cursor: pointer;
+}
+.tcdn-gd-card:hover {
+  background: #f8fafd;
+  box-shadow: 0 1px 3px 1px rgba(60,64,67,0.15), 0 1px 2px 0 rgba(60,64,67,0.3);
+}
+.tcdn-gd-preview {
+  height: 140px;
+  background: #f1f3f4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  overflow: hidden;
+  border-bottom: 1px solid #e0e0e0;
+}
+.tcdn-gd-preview img, .tcdn-gd-preview video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.tcdn-gd-bottom {
+  display: flex;
+  align-items: center;
+  padding: 12px 16px;
+  gap: 12px;
+}
+.tcdn-gd-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: #3c4043;
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tcdn-gd-menu {
+  color: #5f6368;
+  padding: 4px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+.tcdn-gd-menu:hover {
+  background: #f1f3f4;
+}

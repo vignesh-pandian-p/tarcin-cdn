@@ -136,10 +136,10 @@ nextApp.prepare().then(async () => {
   <meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
   <title>${escapeHtml(asset.originalName)} — TarcinCDN</title>
   <link rel="icon" type="image/png" href="/favicon.ico?v=3" />
-  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700;900&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" />
   <style>
-    body { background: #0f1829; font-family: 'Roboto', sans-serif; margin: 0; padding: 0; display: flex; justify-content: center; align-items: flex-start; height: 100vh; width: 100vw; overflow: hidden; box-sizing: border-box; }
+    body { background: #0f1829; font-family: 'Ubuntu', sans-serif; margin: 0; padding: 0; display: flex; justify-content: center; align-items: flex-start; height: 100vh; width: 100vw; overflow: hidden; box-sizing: border-box; }
     .modal { background: #fff; width: 100%; height: 100%; display: flex; flex-direction: column; }
     .modal-head { padding: 16px 24px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #e8eef6; background: #fff; }
     .modal-head-left { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; color: #1e293b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -449,8 +449,8 @@ nextApp.prepare().then(async () => {
         // Track if:
         // 1. External embed or direct access (!isInternalDashboard)
         // 2. OR explicit new tab navigation from dashboard (fetchDest === 'document')
-        // AND it's not a subsequent media chunk, AND not a raw data bypass
-        const isGenuineView = (!isInternalDashboard || fetchDest === 'document') && isFirstChunk && !req.query.raw;
+        // AND it's not a subsequent media chunk
+        const isGenuineView = (!isInternalDashboard || fetchDest === 'document') && isFirstChunk;
         
         console.log(`[View Tracking] filename=${filename} | fetchSite=${fetchSite} | fetchDest=${fetchDest} | range=${range} | referer=${referer} | isInternal=${isInternalDashboard} | isFirstChunk=${isFirstChunk} | raw=${!!req.query.raw} => TRACK=${isGenuineView}`);
         
@@ -512,7 +512,7 @@ nextApp.prepare().then(async () => {
             const bg = ext === 'pdf' ? '#525659' : '#0e0e0e';
             const showTopbar = false;
             const topbarHtml = showTopbar ? `<div class="topbar"><a href="/" class="brand"><img src="/tarcin-cdn-logo.svg" alt="TarcinCDN" class="brand-logo">${escapeHtml(displayName)}</a><div class="topbar-right"><a href="${escapeHtml(downloadUrl)}" download class="btn btn-primary" title="Download"><span class="material-symbols-outlined" style="font-size:19px">download</span></a></div></div>` : '';
-            const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>TarcinCDN - ${escapeHtml(displayName)}</title><link rel="icon" type="image/png" href="/favicon.ico?v=5" /><link href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700;900&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" /><style>body,html{margin:0;padding:0;width:100%;height:100vh;display:flex;flex-direction:column;overflow:hidden;background:${bg};font-family:'Roboto',sans-serif}.topbar{background:#fff;border-bottom:1px solid #e2e8f0;padding:0 24px;height:58px;display:flex;align-items:center;justify-content:space-between;flex-shrink:0;box-shadow:0 1px 4px rgba(0,0,0,.06)}.brand{display:flex;align-items:center;font-weight:800;font-size:17px;color:#1e293b;text-decoration:none}.brand-logo{width:26px;height:26px;object-fit:contain;margin-right:10px}.topbar-right{display:flex;align-items:center;gap:10px}.btn{display:inline-flex;align-items:center;gap:7px;padding:9px 20px;border-radius:9px;font-size:13.5px;font-weight:700;text-decoration:none;border:none;cursor:pointer;transition:all .15s;font-family:inherit}.btn-primary{background:#2563eb;color:#fff}.btn-primary:hover{background:#1d4ed8}.media-container{flex:1;display:flex;overflow:hidden;justify-content:center;align-items:center}</style></head><body>${topbarHtml}<div class="media-container">${mediaHtml}</div></body></html>`;
+            const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>TarcinCDN - ${escapeHtml(displayName)}</title><link rel="icon" type="image/png" href="/favicon.ico?v=5" /><link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" /><style>body,html{margin:0;padding:0;width:100%;height:100vh;display:flex;flex-direction:column;overflow:hidden;background:${bg};font-family:'Ubuntu',sans-serif}.topbar{background:#fff;border-bottom:1px solid #e2e8f0;padding:0 24px;height:58px;display:flex;align-items:center;justify-content:space-between;flex-shrink:0;box-shadow:0 1px 4px rgba(0,0,0,.06)}.brand{display:flex;align-items:center;font-weight:800;font-size:17px;color:#1e293b;text-decoration:none}.brand-logo{width:26px;height:26px;object-fit:contain;margin-right:10px}.topbar-right{display:flex;align-items:center;gap:10px}.btn{display:inline-flex;align-items:center;gap:7px;padding:9px 20px;border-radius:9px;font-size:13.5px;font-weight:700;text-decoration:none;border:none;cursor:pointer;transition:all .15s;font-family:inherit}.btn-primary{background:#2563eb;color:#fff}.btn-primary:hover{background:#1d4ed8}.media-container{flex:1;display:flex;overflow:hidden;justify-content:center;align-items:center}</style></head><body>${topbarHtml}<div class="media-container">${mediaHtml}</div></body></html>`;
             res.setHeader('Content-Type', 'text/html; charset=utf-8');
             res.setHeader('Cache-Control', 'no-cache');
             return res.send(html);

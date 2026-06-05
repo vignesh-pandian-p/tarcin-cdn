@@ -88,15 +88,33 @@ export const useExplorerStore = create((set, get) => ({
         return breadcrumb
     },
 
-    fetchContents: async (searchQuery = '') => {
+    fetchContents: async (searchOptions = '') => {
         set({ loading: true, error: '' })
         try {
             const fid = get().currentFolderId
             const wId = useWorkspaceStore.getState().currentWorkspace?._id || 'null'
             const params = { workspaceId: wId }
-            if (searchQuery.trim()) {
-                params.search = searchQuery.trim()
-            } else {
+            
+            let isAdvanced = false;
+            if (typeof searchOptions === 'string') {
+                if (searchOptions.trim()) {
+                    params.search = searchOptions.trim()
+                    isAdvanced = true;
+                }
+            } else if (typeof searchOptions === 'object' && searchOptions !== null) {
+                if (searchOptions.query?.trim()) params.search = searchOptions.query.trim();
+                if (searchOptions.type && searchOptions.type !== 'Any') params.type = searchOptions.type;
+                if (searchOptions.location && searchOptions.location !== 'Anywhere') params.location = searchOptions.location;
+                if (searchOptions.dateModified && searchOptions.dateModified !== 'Any time') params.dateModified = searchOptions.dateModified;
+                if (searchOptions.favouriteIds) params.favouriteIds = searchOptions.favouriteIds;
+                if (searchOptions.recent) params.recent = 'true';
+                
+                if (params.search || params.type || params.location || params.dateModified || params.recent) {
+                    isAdvanced = true;
+                }
+            }
+
+            if (!isAdvanced) {
                 params.parentId = fid || 'null'
                 params.folderId = fid || 'null'
             }

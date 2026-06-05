@@ -246,8 +246,13 @@ router.get('/', authMiddleware, workspaceAuth('Viewer'), cacheMiddleware(300, (r
     const workspaceId = req.query.workspaceId && req.query.workspaceId !== 'null' ? req.query.workspaceId : null;
     const scope = workspaceId || req.user.userId;
     const searchQuery = req.query.search || '';
+    const type = req.query.type || '';
+    const location = req.query.location || '';
+    const dateModified = req.query.dateModified || '';
+    const favouriteIds = req.query.favouriteIds || '';
+    const recent = req.query.recent === 'true' ? 'true' : 'false';
     
-    const key = `cache:images:${scope}:${folderId}:${searchQuery}`;
+    const key = `cache:images:${scope}:${folderId}:${searchQuery}:${type}:${location}:${dateModified}:${favouriteIds}:${recent}`;
     trackKeyInSet(`keys:images:${scope}`, key, 300);
     return key;
 }), async (req, res) => {
@@ -260,8 +265,51 @@ router.get('/', authMiddleware, workspaceAuth('Viewer'), cacheMiddleware(300, (r
         };
 
         const searchQuery = req.query.search;
-        if (searchQuery) {
-            filter.originalName = { $regex: searchQuery, $options: 'i' };
+        const type = req.query.type;
+        const location = req.query.location;
+        const dateModified = req.query.dateModified;
+        const favouriteIds = req.query.favouriteIds;
+
+        if (location === 'In bin') {
+            filter.isTrashed = true;
+        } else if (location === 'Favourites' && favouriteIds) {
+            filter._id = { $in: favouriteIds.split(',') };
+        }
+
+        if (type && type !== 'Any' && type !== 'Folders') {
+            const typeMap = {
+                'Images': 'image',
+                'Videos': 'video',
+                'Audio': 'audio',
+                'Documents': 'document',
+                'Code': 'code',
+                'Binaries': 'binary'
+            };
+            if (typeMap[type]) filter.type = typeMap[type];
+        }
+
+        if (dateModified && dateModified !== 'Any time') {
+            const now = new Date();
+            let startDate = new Date();
+            if (dateModified === 'Today') startDate.setHours(0,0,0,0);
+            else if (dateModified === 'Last 7 days') startDate.setDate(now.getDate() - 7);
+            else if (dateModified === 'Last 30 days') startDate.setDate(now.getDate() - 30);
+            else if (dateModified === 'This year') startDate = new Date(now.getFullYear(), 0, 1);
+            filter.updatedAt = { $gte: startDate };
+        }
+
+        const recent = req.query.recent === 'true';
+        
+        if (recent) {
+            filter.lastAccessedAt = { $exists: true, $ne: null };
+        }
+
+        const isAdvancedSearch = recent || (searchQuery) || (type && type !== 'Any') || (location && location !== 'Anywhere') || (dateModified && dateModified !== 'Any time');
+
+        if (isAdvancedSearch) {
+            if (searchQuery) {
+                filter.originalName = { $regex: searchQuery, $options: 'i' };
+            }
         } else {
             filter.folderId = folderId === undefined || folderId === 'null' || folderId === '' ? null : folderId;
         }
@@ -272,10 +320,40 @@ router.get('/', authMiddleware, workspaceAuth('Viewer'), cacheMiddleware(300, (r
             filter.userId = req.user.userId;
             filter.workspaceId = null;
         }
-        const assets = await Asset.find(filter).sort({ createdAt: -1 });
+        
+        let query = Asset.find(filter).sort(recent ? { lastAccessedAt: -1 } : { createdAt: -1 });
+        if (recent) {
+            query = query.limit(100);
+        }
+        
+        const assets = await query.exec();
         res.json({ images: assets }); // Keeping 'images' key for frontend compatibility
     } catch (err) {
         console.error('List assets error:', err);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
+// POST /api/images/:id/access
+router.post('/:id/access', authMiddleware, async (req, res) => {
+    try {
+        const asset = await Asset.findById(req.params.id);
+        if (!asset) {
+            require('fs').appendFileSync('access-error.log', '404 Asset not found: ' + req.params.id + '\\n');
+            return res.status(404).json({ message: 'Asset not found' });
+        }
+        
+        asset.lastAccessedAt = Date.now();
+        await asset.save();
+        
+        const { invalidateSet } = require('../utils/redisCache');
+        const scope = asset.workspaceId || asset.userId;
+        invalidateSet(`keys:images:${scope}`);
+        
+        res.json({ success: true });
+    } catch (err) {
+        require('fs').appendFileSync('access-error.log', err.toString() + '\\n' + err.stack + '\\n');
+        console.error('Access tracking error:', err);
         res.status(500).json({ message: 'Server error' });
     }
 });
@@ -305,7 +383,7 @@ router.get('/all', authMiddleware, workspaceAuth('Viewer'), async (req, res) => 
 });
 
 // POST /api/images/track-view/:id — Explicitly track a view (called by /view/[id] page)
-router.post('/track-view/:id', authMiddleware, async (req, res) => {
+router.post('/track-view/:id', async (req, res) => {
     try {
         const asset = await Asset.findById(req.params.id);
         if (!asset || asset.isTrashed) return res.status(404).json({ message: 'Not found' });
