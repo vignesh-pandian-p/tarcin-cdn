@@ -357,23 +357,23 @@ nextApp.prepare().then(async () => {
     });
 
     // Helper: stream a file from GridFS directly to response
-    async function streamFromGridFS(res, filename, mimeType, userId) {
+    async function streamFromGridFS(req, res, filename, mimeType, userId) {
         const mongoose = require('mongoose');
         const ext = path.extname(filename).toLowerCase();
         
         let contentType = mimeType;
         
-        // If no mimeType provided, fetch it from asset_meta cache
-        if (!contentType && userId) {
+        let asset = null;
+        if (userId) {
             try {
                 const cacheKeyMeta = `cache:asset_meta:${userId}:${filename}`;
-                let asset = await getCached(cacheKeyMeta);
+                asset = await getCached(cacheKeyMeta);
                 if (!asset) {
                     const Asset = require('./src/models/Asset');
                     asset = await Asset.findOne({ userId, filename });
                     if (asset) setCached(cacheKeyMeta, asset, 2592000);
                 }
-                if (asset && asset.mimeType) {
+                if (asset && asset.mimeType && !contentType) {
                     contentType = asset.mimeType;
                 }
             } catch (err) {}
@@ -391,9 +391,19 @@ nextApp.prepare().then(async () => {
         
         res.setHeader('Content-Type', contentType);
         res.setHeader('Content-Disposition', 'inline');
-        res.setHeader('Cache-Control', 'public, max-age=2592000');
+        res.setHeader('Cache-Control', 'public, no-cache');
         res.setHeader('X-Content-Type-Options', 'nosniff');
         res.setHeader('Access-Control-Allow-Origin', '*');
+
+        if (asset) {
+            const etag = `"${asset._id.toString()}"`;
+            res.setHeader('ETag', etag);
+
+            if (req.headers['if-none-match'] === etag) {
+                res.setHeader('X-Cache-Asset', 'HIT-304');
+                return res.status(304).end();
+            }
+        }
 
         let cacheKeyData = null;
         if (userId) {
@@ -410,6 +420,16 @@ nextApp.prepare().then(async () => {
         const files = await bucket.find({ filename }).toArray();
         if (files.length === 0) return res.status(404).json({ message: 'File not found' });
         const file = files[0];
+        
+        if (!asset) {
+            const etag = `"${file._id.toString()}"`;
+            res.setHeader('ETag', etag);
+
+            if (req.headers['if-none-match'] === etag) {
+                res.setHeader('X-Cache-Asset', 'HIT-304');
+                return res.status(304).end();
+            }
+        }
         
         res.setHeader('Content-Length', file.length);
         res.setHeader('X-Cache-Asset', 'MISS');
@@ -446,13 +466,18 @@ nextApp.prepare().then(async () => {
         const isInternalDashboard = fetchSite === 'same-origin' || referer.includes(host);
         const isFirstChunk = !range || range.startsWith('bytes=0-');
         
-        // Track if:
-        // 1. External embed or direct access (!isInternalDashboard)
-        // 2. OR explicit new tab navigation from dashboard (fetchDest === 'document')
-        // AND it's not a subsequent media chunk
-        const isGenuineView = (!isInternalDashboard || fetchDest === 'document') && isFirstChunk;
+        const isThumbnail = !!req.query.inline;
+        const isRawFromWrapper = !!req.query.raw && isInternalDashboard;
+        const isFromViewPage = referer.includes('/view/');
         
-        console.log(`[View Tracking] filename=${filename} | fetchSite=${fetchSite} | fetchDest=${fetchDest} | range=${range} | referer=${referer} | isInternal=${isInternalDashboard} | isFirstChunk=${isFirstChunk} | raw=${!!req.query.raw} => TRACK=${isGenuineView}`);
+        // Track if:
+        // 1. Not a thumbnail request
+        // 2. Not the inner raw request of our own HTML wrapper
+        // 3. Not from the /view/ page (which increments views via its own API call)
+        // 4. Is the first chunk (to avoid tracking every seek in media players)
+        const isGenuineView = !isThumbnail && !isRawFromWrapper && !isFromViewPage && isFirstChunk;
+        
+        console.log(`[View Tracking] filename=${filename} | fetchDest=${fetchDest} | isThumbnail=${isThumbnail} | isRawFromWrapper=${isRawFromWrapper} | isFromViewPage=${isFromViewPage} | isFirstChunk=${isFirstChunk} => TRACK=${isGenuineView}`);
         
         if (isGenuineView) {
             Asset.findOneAndUpdate({ userId, filename }, { $inc: { views: 1 } }, { new: true })
@@ -469,7 +494,7 @@ nextApp.prepare().then(async () => {
         // ----------------------------------------
 
         // Raw stream request (?raw=true) — skip everything, just stream bytes
-        if (req.query.raw) return streamFromGridFS(res, filename, null, userId);
+        if (req.query.raw) return streamFromGridFS(req, res, filename, null, userId);
 
         const accept = req.headers['accept'] || '';
         const dest = req.headers['sec-fetch-dest'] || '';
@@ -529,7 +554,7 @@ nextApp.prepare().then(async () => {
 
         // All remaining cases: stream directly from GridFS (no view tracking)
         if (isBinaryExt || isNativeMedia || dest === 'iframe' || isMediaExt || isMediaDest) {
-            return streamFromGridFS(res, filename, null, userId);
+            return streamFromGridFS(req, res, filename, null, userId);
         }
 
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');

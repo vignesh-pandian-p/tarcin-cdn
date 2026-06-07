@@ -294,7 +294,14 @@ const DashboardView = () => {
   const [showAnalytics, setShowAnalytics] = useState(false)
   const [showStorageRequests, setShowStorageRequests] = useState(false)
   const [storageRequestsData, setStorageRequestsData] = useState([])
-  const [analyticsTab, setAnalyticsTab] = useState('all')
+  const [dismissedRequests, setDismissedRequests] = useState([])
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem('tcdn_dismissed_requests');
+      if (stored) setDismissedRequests(JSON.parse(stored));
+    } catch (e) {}
+  }, [])
+  const analyticsTab = 'all';
   const [analyticsSearch, setAnalyticsSearch] = useState('')
   const [recentSearch, setRecentSearch] = useState('')
   const [analyticsData, setAnalyticsData] = useState([])
@@ -333,10 +340,11 @@ const DashboardView = () => {
   const skipNextPathResolveRef = useRef(false)
   const [isDragging, setIsDragging] = useState(false)
   const [uploading, setUploading] = useState(false)
-  const [storageModal, setStorageModal] = useState({ isOpen: false, amountMB: 100 })
+  const [storageModal, setStorageModal] = useState({ isOpen: false, amountMB: 100, reason: '' })
   const [isRequestingStorage, setIsRequestingStorage] = useState(false)
   const [adminStorageAction, setAdminStorageAction] = useState({ reqId: null, action: null })
   const [adminStorageQuota, setAdminStorageQuota] = useState('')
+  const [adminStorageReason, setAdminStorageReason] = useState('')
   const [adminStorageProcessing, setAdminStorageProcessing] = useState(false)
   const [uploadLabel, setUploadLabel] = useState('')
   const [uploadPercent, setUploadPercent] = useState(0)
@@ -350,11 +358,11 @@ const DashboardView = () => {
   }, [])
 
   const openStorageRequestModal = useCallback(() => {
-    setStorageModal({ isOpen: true, amountMB: 100 })
+    setStorageModal({ isOpen: true, amountMB: 100, reason: '' })
   }, [])
 
   const closeStorageRequestModal = useCallback(() => {
-    setStorageModal({ isOpen: false, amountMB: 100 })
+    setStorageModal({ isOpen: false, amountMB: 100, reason: '' })
   }, [])
 
   // ── Modals ───────────────────────────────────────────────────────────────────
@@ -852,9 +860,9 @@ const DashboardView = () => {
     }
     setIsRequestingStorage(true)
     try {
-      const res = await api.post('/auth/request-storage', { amountMB: Number(storageModal.amountMB) })
+      const res = await api.post('/auth/request-storage', { amountMB: Number(storageModal.amountMB), reason: storageModal.reason })
       toast.success(res.data.message)
-      setStorageModal({ isOpen: false, amountMB: 100 })
+      setStorageModal({ isOpen: false, amountMB: 100, reason: '' })
       // Automatically refresh the table if they are on the Storage Requests view
       if (showStorageRequests) {
         fetchStorageRequests();
@@ -869,10 +877,11 @@ const DashboardView = () => {
   const handleAdminStorageAction = async (id, action) => {
     setAdminStorageProcessing(true)
     try {
-      const payload = action === 'approve' ? { approvedMB: Number(adminStorageQuota) } : {}
+      const payload = action === 'approve' ? { approvedMB: Number(adminStorageQuota), reason: adminStorageReason } : { reason: adminStorageReason }
       const res = await api.post(`/admin/storage-requests/${id}/${action}`, payload)
       toast.success(res.data.message)
       setAdminStorageAction({ reqId: null, action: null })
+      setAdminStorageReason('')
       if (showStorageRequests) {
         fetchStorageRequests()
       }
@@ -1304,6 +1313,7 @@ const DashboardView = () => {
            
 
             <button className={`tcdn-sidebar-item ${showAnalytics ? 'active' : ''}`} onClick={() => { 
+                workspaceStore.setCurrentWorkspace(null);
                 setShowAnalytics(true); setShowTrash(false); setShowFavourites(false); setShowRecent(false); setShowSharedWorkspaces(false); setShowStorageRequests(false);
             }}>
               <div className="tcdn-sidebar-item-icon"><AssessmentIcon sx={{ fontSize: 20 }} /></div>
@@ -1957,52 +1967,126 @@ const DashboardView = () => {
                       <div style={{ fontSize: '13px', marginTop: '6px' }}>Your storage quota requests will appear here.</div>
                     </div>
                   ) : (
-                    <div className="tcdn-table-wrap">
-                      <table className="tcdn-table">
-                        <thead>
-                          <tr>
-                            <th>Requested By</th>
-                            <th>Current Quota</th>
-                            <th>Requested Quota</th>
-                            <th>Approved Quota</th>
-                            <th>Status</th>
-                            <th>Date</th>
-                            {authStore.user?.role === 'admin' && <th>Actions</th>}
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {storageRequestsData.map(req => (
-                            <tr key={req._id}>
-                              <td>{req.username}</td>
-                              <td>{req.currentQuotaMB} MB</td>
-                              <td>{req.requestedQuotaMB} MB</td>
-                              <td>{req.approvedQuotaMB ? `${req.approvedQuotaMB} MB` : '-'}</td>
-                              <td>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                      {storageRequestsData.filter(req => !dismissedRequests.includes(req._id)).length === 0 && (
+                        <div style={{ padding: '24px', textAlign: 'center', color: '#64748b' }}>No new requests.</div>
+                      )}
+                      {storageRequestsData.filter(req => !dismissedRequests.includes(req._id)).map((req, idx) => {
+                        const isApproved = req.status === 'Approved';
+                        const isRejected = req.status === 'Rejected';
+                        const isPending = req.status === 'Pending';
+                        
+                        return (
+                          <div key={req._id || idx} style={{
+                            background: '#fff', borderRadius: '12px', border: '1px solid #e2e8f0', 
+                            borderLeft: `5px solid ${isApproved ? '#10b981' : isRejected ? '#ef4444' : '#f59e0b'}`,
+                            padding: '16px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                            boxShadow: '0 2px 8px rgba(15,23,42,0.02)', transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
+                            position: 'relative'
+                          }}
+                          onMouseOver={e=>{e.currentTarget.style.transform='translateX(4px)'; e.currentTarget.style.boxShadow='0 8px 16px rgba(15,23,42,0.06)'; e.currentTarget.style.borderColor='#cbd5e1'}}
+                          onMouseOut={e=>{e.currentTarget.style.transform='none'; e.currentTarget.style.boxShadow='0 2px 8px rgba(15,23,42,0.02)'; e.currentTarget.style.borderColor='#e2e8f0'; e.currentTarget.style.borderLeftColor=isApproved ? '#10b981' : isRejected ? '#ef4444' : '#f59e0b'}}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '32px', flex: 1 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '16px', minWidth: '220px' }}>
+                                <div style={{ width: '40px', height: '40px', borderRadius: '10px', background: 'linear-gradient(135deg, #f1f5f9 0%, #e2e8f0 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#475569', fontWeight: 800, fontSize: '16px', flexShrink: 0, boxShadow: 'inset 0 2px 4px rgba(255,255,255,0.6)' }}>
+                                  {req.username?.charAt(0).toUpperCase()}
+                                </div>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                                  <div style={{ fontWeight: 800, color: '#0f172a', fontSize: '15px', letterSpacing: '-0.3px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{req.username}</div>
+                                  <span style={{ fontSize: '11px', color: '#94a3b8', fontWeight: 600 }}>{new Date(req.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+                                  {req.reason && authStore.user?.role === 'admin' && <span style={{ fontSize: '12px', color: '#475569', marginTop: '4px', maxWidth: '250px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={req.reason}><strong>Reason:</strong> {req.reason}</span>}
+                                  {req.adminRemarks && authStore.user?.role !== 'admin' && <span style={{ fontSize: '12px', color: isApproved ? '#059669' : isRejected ? '#dc2626' : '#64748b', marginTop: '2px', maxWidth: '250px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={req.adminRemarks}><strong>Remarks:</strong> {req.adminRemarks}</span>}
+                                </div>
+                              </div>
+                              
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1 }}>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                                  <span style={{ color: '#64748b', fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Current Quota</span>
+                                  <span style={{ fontWeight: 700, color: '#1e293b', fontSize: '14px' }}>{req.currentQuotaMB} MB</span>
+                                </div>
+                                <div style={{ width: '32px', height: '1px', background: '#cbd5e1', position: 'relative' }}>
+                                  <div style={{ position: 'absolute', right: '-4px', top: '-4px', width: '8px', height: '8px', borderTop: '2px solid #cbd5e1', borderRight: '2px solid #cbd5e1', transform: 'rotate(45deg)' }}></div>
+                                </div>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                                  <span style={{ color: '#3b82f6', fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Requested Quota</span>
+                                  <span style={{ fontWeight: 800, color: '#1d4ed8', fontSize: '14px' }}>{req.requestedQuotaMB} MB</span>
+                                </div>
+                              </div>
+                            </div>
+                            
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '24px', flexShrink: 0 }}>
+                              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px', minWidth: '120px' }}>
                                 <span style={{
-                                  padding: '4px 8px', borderRadius: '4px', fontSize: '12px', fontWeight: '600',
-                                  background: req.status === 'Approved' ? '#dcfce7' : req.status === 'Rejected' ? '#fee2e2' : '#fef9c3',
-                                  color: req.status === 'Approved' ? '#166534' : req.status === 'Rejected' ? '#991b1b' : '#854d0e'
+                                  padding: '4px 12px', borderRadius: '6px', fontSize: '11px', fontWeight: '800', letterSpacing: '0.5px', textTransform: 'uppercase',
+                                  background: isApproved ? '#ecfdf5' : isRejected ? '#fef2f2' : '#fffbeb',
+                                  color: isApproved ? '#059669' : isRejected ? '#dc2626' : '#d97706',
                                 }}>
                                   {req.status}
                                 </span>
-                              </td>
-                              <td>{new Date(req.createdAt).toLocaleDateString()}</td>
+                                {isApproved && req.approvedQuotaMB && (
+                                  <span style={{ fontSize: '11px', color: '#059669', fontWeight: 700 }}>
+                                    Approved: {req.approvedQuotaMB} MB
+                                  </span>
+                                )}
+                              </div>
+                              
                               {authStore.user?.role === 'admin' && (
-                                <td>
-                                  {req.status === 'Pending' ? (
-                                    <div style={{ display: 'flex', gap: '8px' }}>
-                                      <button disabled={adminStorageProcessing} onClick={() => { setAdminStorageAction({ reqId: req._id, action: 'approve' }); setAdminStorageQuota(req.requestedQuotaMB); }} style={{ background: '#16a34a', color: '#fff', border: 'none', borderRadius: '4px', padding: '4px 8px', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>Approve</button>
-                                      <button disabled={adminStorageProcessing} onClick={() => { setAdminStorageAction({ reqId: req._id, action: 'reject' }); }} style={{ background: '#dc2626', color: '#fff', border: 'none', borderRadius: '4px', padding: '4px 8px', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>Reject</button>
-                                    </div>
-                                  ) : (
-                                    <span style={{ fontSize: '12px', color: '#64748b', fontWeight: 500 }}>Processed</span>
-                                  )}
-                                </td>
+                                <div style={{ width: '1px', height: '40px', background: '#e2e8f0' }}></div>
                               )}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                              
+                              {authStore.user?.role === 'admin' && (
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: '170px', justifyContent: 'flex-end' }}>
+                                  {isPending ? (
+                                    <>
+                                      <button 
+                                        disabled={adminStorageProcessing} 
+                                        onClick={() => { setAdminStorageAction({ reqId: req._id, action: 'approve' }); setAdminStorageQuota(req.requestedQuotaMB); }} 
+                                        style={{ display: 'flex', alignItems: 'center', gap: '4px', background: 'linear-gradient(135deg, #22c55e 0%, #16a34a 100%)', color: '#fff', border: 'none', borderRadius: '8px', padding: '8px 14px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', boxShadow: '0 2px 6px rgba(22,163,74,0.3)', transition: 'all 0.2s', opacity: adminStorageProcessing ? 0.7 : 1 }}
+                                        onMouseOver={e => e.currentTarget.style.filter = 'brightness(1.1)'}
+                                        onMouseOut={e => e.currentTarget.style.filter = 'none'}
+                                      >
+                                        <CheckIcon sx={{ fontSize: 16 }} /> Approve
+                                      </button>
+                                      <button 
+                                        disabled={adminStorageProcessing} 
+                                        onClick={() => { setAdminStorageAction({ reqId: req._id, action: 'reject' }); }} 
+                                        style={{ display: 'flex', alignItems: 'center', gap: '4px', background: '#fff', color: '#ef4444', border: '1px solid #fca5a5', borderRadius: '8px', padding: '7px 13px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', transition: 'all 0.2s', opacity: adminStorageProcessing ? 0.7 : 1 }}
+                                        onMouseOver={e => { e.currentTarget.style.background = '#fef2f2'; e.currentTarget.style.borderColor = '#ef4444' }}
+                                        onMouseOut={e => { e.currentTarget.style.background = '#fff'; e.currentTarget.style.borderColor = '#fca5a5' }}
+                                      >
+                                        <CloseIcon sx={{ fontSize: 16 }} /> Reject
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#64748b', fontWeight: 700, padding: '6px 10px', background: '#f8fafc', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
+                                        <CheckIcon sx={{ fontSize: 14, color: '#94a3b8' }} /> Processed
+                                      </span>
+                                      <button 
+                                        onClick={() => {
+                                          if (window.confirm('Are you sure you want to dismiss this storage request from your view?')) {
+                                            const next = [...dismissedRequests, req._id];
+                                            setDismissedRequests(next);
+                                            localStorage.setItem('tcdn_dismissed_requests', JSON.stringify(next));
+                                            toast.success('Storage request dismissed from view');
+                                          }
+                                        }}
+                                        style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '32px', height: '32px', background: '#fff', color: '#ef4444', border: '1px solid #fca5a5', borderRadius: '6px', cursor: 'pointer', transition: 'all 0.2s' }}
+                                        title="Delete Request"
+                                        onMouseOver={e => { e.currentTarget.style.background = '#fef2f2'; e.currentTarget.style.borderColor = '#ef4444' }}
+                                        onMouseOut={e => { e.currentTarget.style.background = '#fff'; e.currentTarget.style.borderColor = '#fca5a5' }}
+                                      >
+                                        <DeleteIcon sx={{ fontSize: 16 }} />
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        )
+                      })}
                     </div>
                   )}
                 </div>
@@ -2061,17 +2145,25 @@ const DashboardView = () => {
                                     </button>
                                   }
                                 >
-                                  <button className="tcdn-ctx-item" onClick={() => { openRenameFolder(folder); setActiveCtx(null) }}><EditIcon sx={{ fontSize: 13 }} /> Rename</button>
-                                  <button className="tcdn-ctx-item" onClick={() => { openMoveFolderModal(folder); setActiveCtx(null) }}><FolderIcon sx={{ fontSize: 13 }} /> Move</button>
-                                  <button className="tcdn-ctx-item" onClick={() => { toggleFavourite(folder); setActiveCtx(null) }}>
-                                    <StarIcon sx={{ fontSize: 13, color: isFavourited(folder._id)?'#f59e0b':'#475569' }} /> {isFavourited(folder._id)?'Unfavourite':'Favourite'}
-                                  </button>
-                                  <div className="tcdn-ctx-divider"/>
-                                  <button className="tcdn-ctx-item danger" onClick={() => { confirmDeleteFolder(folder); setActiveCtx(null) }}><DeleteIcon sx={{ fontSize: 13 }} /> Delete</button>
+                                  {folder.isTrashed ? [
+                                      <button key="restore" className="tcdn-ctx-item" onClick={()=>{trashStore.restoreItem(folder._id, 'folder');setActiveCtx(null)}}><UndoIcon sx={{ fontSize: 13 }} /> Restore</button>,
+                                      <button key="pdel" className="tcdn-ctx-item danger" onClick={()=>{trashStore.permanentDelete(folder._id, 'folder');setActiveCtx(null)}}><DeleteIcon sx={{ fontSize: 13 }} /> Delete Permanently</button>
+                                  ] : [
+                                      <button key="ren" className="tcdn-ctx-item" onClick={() => { openRenameFolder(folder); setActiveCtx(null) }}><EditIcon sx={{ fontSize: 13 }} /> Rename</button>,
+                                      <button key="mov" className="tcdn-ctx-item" onClick={() => { openMoveFolderModal(folder); setActiveCtx(null) }}><FolderIcon sx={{ fontSize: 13 }} /> Move</button>,
+                                      <button key="fav" className="tcdn-ctx-item" onClick={() => { toggleFavourite(folder); setActiveCtx(null) }}>
+                                        <StarIcon sx={{ fontSize: 13, color: isFavourited(folder._id)?'#f59e0b':'#475569' }} /> {isFavourited(folder._id)?'Unfavourite':'Favourite'}
+                                      </button>,
+                                      <div key="div" className="tcdn-ctx-divider"/>,
+                                      <button key="del" className="tcdn-ctx-item danger" onClick={() => { confirmDeleteFolder(folder); setActiveCtx(null) }}><DeleteIcon sx={{ fontSize: 13 }} /> Delete</button>
+                                  ]}
                                 </CtxMenu>
                               )}
                             </div>
-                            <div className="tcdn-folder-name" title={folder.name}>{folder.name}</div>
+                            <div className="tcdn-folder-name" title={folder.name} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                              {folder.isTrashed && <span style={{ fontSize: '10px', background: '#fee2e2', color: '#ef4444', padding: '1px 4px', borderRadius: '4px', fontWeight: 700, flexShrink: 0 }}>TRASH</span>}
+                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{folder.name}</span>
+                            </div>
                             <div className="tcdn-folder-meta">{folder.itemCount !== undefined ? `${folder.itemCount} items · ` : ''}Updated {formatDate(folder.updatedAt || folder.createdAt)}</div>
                           </div>
                         ))}
@@ -2112,18 +2204,26 @@ const DashboardView = () => {
                                     </button>
                                   }
                                 >
-                                  <button className="tcdn-ctx-item" onClick={()=>{openRenameImage(image);setActiveCtx(null)}}><EditIcon sx={{ fontSize: 13 }} /> Rename</button>
-                                  <button className="tcdn-ctx-item" onClick={()=>{openMoveImage(image);setActiveCtx(null)}}><FolderIcon sx={{ fontSize: 13 }} /> Move</button>
-                                  <button className="tcdn-ctx-item" onClick={()=>{toggleFavourite(image);setActiveCtx(null)}}>
-                                    <StarIcon sx={{ fontSize: 13, color: isFavourited(image._id)?'#f59e0b':'#475569' }} /> {isFavourited(image._id)?'Unfavourite':'Favourite'}
-                                  </button>
-                                  <div className="tcdn-ctx-divider"/>
-                                  <button className="tcdn-ctx-item danger" onClick={()=>{confirmDeleteImage(image);setActiveCtx(null)}}><DeleteIcon sx={{ fontSize: 13 }} /> Delete</button>
+                                  {image.isTrashed ? [
+                                      <button key="restore" className="tcdn-ctx-item" onClick={()=>{trashStore.restoreItem(image._id, 'image');setActiveCtx(null)}}><UndoIcon sx={{ fontSize: 13 }} /> Restore</button>,
+                                      <button key="pdel" className="tcdn-ctx-item danger" onClick={()=>{trashStore.permanentDelete(image._id, 'image');setActiveCtx(null)}}><DeleteIcon sx={{ fontSize: 13 }} /> Delete Permanently</button>
+                                  ] : [
+                                      <button key="ren" className="tcdn-ctx-item" onClick={()=>{openRenameImage(image);setActiveCtx(null)}}><EditIcon sx={{ fontSize: 13 }} /> Rename</button>,
+                                      <button key="mov" className="tcdn-ctx-item" onClick={()=>{openMoveImage(image);setActiveCtx(null)}}><FolderIcon sx={{ fontSize: 13 }} /> Move</button>,
+                                      <button key="fav" className="tcdn-ctx-item" onClick={()=>{toggleFavourite(image);setActiveCtx(null)}}>
+                                        <StarIcon sx={{ fontSize: 13, color: isFavourited(image._id)?'#f59e0b':'#475569' }} /> {isFavourited(image._id)?'Unfavourite':'Favourite'}
+                                      </button>,
+                                      <div key="div" className="tcdn-ctx-divider"/>,
+                                      <button key="del" className="tcdn-ctx-item danger" onClick={()=>{confirmDeleteImage(image);setActiveCtx(null)}}><DeleteIcon sx={{ fontSize: 13 }} /> Delete</button>
+                                  ]}
                                 </CtxMenu>
                               </div>
                             )}
                             <div className="tcdn-file-info">
-                              <div className="tcdn-file-name" title={image.originalName}>{image.originalName}</div>
+                              <div className="tcdn-file-name" title={image.originalName} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                {image.isTrashed && <span style={{ fontSize: '10px', background: '#fee2e2', color: '#ef4444', padding: '1px 4px', borderRadius: '4px', fontWeight: 700, flexShrink: 0 }}>TRASH</span>}
+                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{image.originalName}</span>
+                              </div>
                               <div className="tcdn-file-meta">{formatSize(image.size)} · {formatDate(image.createdAt)}</div>
                             <div className="tcdn-file-tags">
                                 <span className="tcdn-tag">#{image.type||'file'}</span>
@@ -2147,15 +2247,27 @@ const DashboardView = () => {
                   {sortedFolders.map((folder, idx) => (
                     <div key={folder._id + '_' + idx} className="tcdn-list-item" onDoubleClick={()=>navigateToFolder(folder._id,folder.name)}>
                       <FolderIcon sx={{ fontSize: 20, color: '#2563eb' }} />
-                      <span className="tcdn-list-name">{folder.name}</span>
+                      <span className="tcdn-list-name" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        {folder.isTrashed && <span style={{ fontSize: '10px', background: '#fee2e2', color: '#ef4444', padding: '1px 4px', borderRadius: '4px', fontWeight: 700, flexShrink: 0 }}>TRASH</span>}
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{folder.name}</span>
+                      </span>
                       <span className="tcdn-list-meta">—</span>
                       <span className="tcdn-list-date">{formatDate(folder.createdAt)}</span>
                       <div className="tcdn-list-actions">
                         {!isViewer && <>
-                          <button className="tcdn-icon-btn" onClick={()=>openRenameFolder(folder)}><EditIcon sx={{ fontSize: 12 }} /></button>
-                          <button className="tcdn-icon-btn" onClick={()=>openMoveFolderModal(folder)}><FolderIcon sx={{ fontSize: 12 }} /></button>
-                          <button className="tcdn-icon-btn" onClick={()=>toggleFavourite(folder)}><StarIcon sx={{ fontSize: 12, color: isFavourited(folder._id)?'#f59e0b':'currentColor' }} /></button>
-                          <button className="tcdn-icon-btn danger" onClick={()=>confirmDeleteFolder(folder)}><DeleteIcon sx={{ fontSize: 12 }} /></button>
+                          {folder.isTrashed ? (
+                            <>
+                              <button className="tcdn-icon-btn" title="Restore" onClick={(e)=>{e.stopPropagation();trashStore.restoreItem(folder._id, 'folder')}}><UndoIcon sx={{ fontSize: 12 }} /></button>
+                              <button className="tcdn-icon-btn danger" title="Delete Permanently" onClick={(e)=>{e.stopPropagation();trashStore.permanentDelete(folder._id, 'folder')}}><DeleteIcon sx={{ fontSize: 12 }} /></button>
+                            </>
+                          ) : (
+                            <>
+                              <button className="tcdn-icon-btn" onClick={(e)=>{e.stopPropagation();openRenameFolder(folder)}}><EditIcon sx={{ fontSize: 12 }} /></button>
+                              <button className="tcdn-icon-btn" onClick={(e)=>{e.stopPropagation();openMoveFolderModal(folder)}}><FolderIcon sx={{ fontSize: 12 }} /></button>
+                              <button className="tcdn-icon-btn" onClick={(e)=>{e.stopPropagation();toggleFavourite(folder)}}><StarIcon sx={{ fontSize: 12, color: isFavourited(folder._id)?'#f59e0b':'currentColor' }} /></button>
+                              <button className="tcdn-icon-btn danger" onClick={(e)=>{e.stopPropagation();confirmDeleteFolder(folder)}}><DeleteIcon sx={{ fontSize: 12 }} /></button>
+                            </>
+                          )}
                         </>}
                       </div>
                     </div>
@@ -2163,17 +2275,29 @@ const DashboardView = () => {
                   {sortedImages.map((image, idx) => (
                     <div key={image._id + '_' + idx} className="tcdn-list-item">
                       <div className="tcdn-list-thumb">{image.type==='video'?<MovieIcon sx={{ fontSize: 14, color: '#5c9eff' }} />:(image.type==='document' || image.type==='audio' || image.type==='binary' || image.type==='code')?<FileIcon size={18} extension={image.originalName?.split('.').pop()} mimeType={image.mimeType} />:<img src={image.cdnUrl + '?inline=1'} alt="" loading="lazy"/>}</div>
-                      <span className="tcdn-list-name">{image.originalName}</span>
+                      <span className="tcdn-list-name" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        {image.isTrashed && <span style={{ fontSize: '10px', background: '#fee2e2', color: '#ef4444', padding: '1px 4px', borderRadius: '4px', fontWeight: 700, flexShrink: 0 }}>TRASH</span>}
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{image.originalName}</span>
+                      </span>
                       <span className="tcdn-list-meta">{formatSize(image.size)}</span>
                       <span className="tcdn-list-date">{formatDate(image.createdAt)}</span>
                       <div className="tcdn-list-actions">
                         <button className={`tcdn-copy-url ${copiedId===image._id?'copied':''}`} style={{fontSize:'11px'}} onClick={()=>copyUrl(image)}>{copiedId===image._id?<CheckIcon sx={{ fontSize: 10 }} />:<LinkIcon sx={{ fontSize: 10 }} />} URL</button>
                         <button className="tcdn-icon-btn" onClick={()=>openAsset(image)}><VisibilityIcon sx={{ fontSize: 12 }} /></button>
                         {!isViewer&&<>
-                          <button className="tcdn-icon-btn" onClick={()=>openRenameImage(image)}><EditIcon sx={{ fontSize: 12 }} /></button>
-                          <button className="tcdn-icon-btn" onClick={()=>openMoveImage(image)}><FolderIcon sx={{ fontSize: 12 }} /></button>
-                          <button className="tcdn-icon-btn" onClick={()=>toggleFavourite(image)}><StarIcon sx={{ fontSize: 12, color: isFavourited(image._id)?'#f59e0b':'currentColor' }} /></button>
-                          <button className="tcdn-icon-btn danger" onClick={()=>confirmDeleteImage(image)}><DeleteIcon sx={{ fontSize: 12 }} /></button>
+                          {image.isTrashed ? (
+                            <>
+                              <button className="tcdn-icon-btn" title="Restore" onClick={(e)=>{e.stopPropagation();trashStore.restoreItem(image._id, 'image')}}><UndoIcon sx={{ fontSize: 12 }} /></button>
+                              <button className="tcdn-icon-btn danger" title="Delete Permanently" onClick={(e)=>{e.stopPropagation();trashStore.permanentDelete(image._id, 'image')}}><DeleteIcon sx={{ fontSize: 12 }} /></button>
+                            </>
+                          ) : (
+                            <>
+                              <button className="tcdn-icon-btn" onClick={(e)=>{e.stopPropagation();openRenameImage(image)}}><EditIcon sx={{ fontSize: 12 }} /></button>
+                              <button className="tcdn-icon-btn" onClick={(e)=>{e.stopPropagation();openMoveImage(image)}}><FolderIcon sx={{ fontSize: 12 }} /></button>
+                              <button className="tcdn-icon-btn" onClick={(e)=>{e.stopPropagation();toggleFavourite(image)}}><StarIcon sx={{ fontSize: 12, color: isFavourited(image._id)?'#f59e0b':'currentColor' }} /></button>
+                              <button className="tcdn-icon-btn danger" onClick={(e)=>{e.stopPropagation();confirmDeleteImage(image)}}><DeleteIcon sx={{ fontSize: 12 }} /></button>
+                            </>
+                          )}
                         </>}
                       </div>
                     </div>
@@ -2194,22 +2318,47 @@ const DashboardView = () => {
                     <tbody>
                       {sortedFolders.map((folder, idx) => (
                         <tr key={folder._id + '_' + idx} className="tcdn-table-row" onDoubleClick={()=>navigateToFolder(folder._id,folder.name)}>
-                          <td><div className="tcdn-table-name-cell"><FolderIcon sx={{ fontSize: 16, color: '#2563eb' }} /> {folder.name}</div></td>
+                          <td>
+                            <div className="tcdn-table-name-cell">
+                              <FolderIcon sx={{ fontSize: 16, color: '#2563eb' }} /> 
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                {folder.isTrashed && <span style={{ fontSize: '10px', background: '#fee2e2', color: '#ef4444', padding: '1px 4px', borderRadius: '4px', fontWeight: 700, flexShrink: 0 }}>TRASH</span>}
+                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{folder.name}</span>
+                              </div>
+                            </div>
+                          </td>
                           <td><span className="tcdn-badge folder">Folder</span></td>
                           <td>—</td><td>{formatDate(folder.createdAt)}</td><td>—</td>
                           <td className="tcdn-table-actions">
                             {!isViewer&&<>
-                              <button className="tcdn-icon-btn" onClick={()=>openRenameFolder(folder)}><EditIcon sx={{ fontSize: 12 }} /></button>
-                              <button className="tcdn-icon-btn" onClick={()=>openMoveFolderModal(folder)}><FolderIcon sx={{ fontSize: 12 }} /></button>
-                              <button className="tcdn-icon-btn" onClick={()=>toggleFavourite(folder)}><StarIcon sx={{ fontSize: 12, color: isFavourited(folder._id)?'#f59e0b':'currentColor' }} /></button>
-                              <button className="tcdn-icon-btn danger" onClick={()=>confirmDeleteFolder(folder)}><DeleteIcon sx={{ fontSize: 12 }} /></button>
+                              {folder.isTrashed ? (
+                                <>
+                                  <button className="tcdn-icon-btn" title="Restore" onClick={(e)=>{e.stopPropagation();trashStore.restoreItem(folder._id, 'folder')}}><UndoIcon sx={{ fontSize: 12 }} /></button>
+                                  <button className="tcdn-icon-btn danger" title="Delete Permanently" onClick={(e)=>{e.stopPropagation();trashStore.permanentDelete(folder._id, 'folder')}}><DeleteIcon sx={{ fontSize: 12 }} /></button>
+                                </>
+                              ) : (
+                                <>
+                                  <button className="tcdn-icon-btn" onClick={(e)=>{e.stopPropagation();openRenameFolder(folder)}}><EditIcon sx={{ fontSize: 12 }} /></button>
+                                  <button className="tcdn-icon-btn" onClick={(e)=>{e.stopPropagation();openMoveFolderModal(folder)}}><FolderIcon sx={{ fontSize: 12 }} /></button>
+                                  <button className="tcdn-icon-btn" onClick={(e)=>{e.stopPropagation();toggleFavourite(folder)}}><StarIcon sx={{ fontSize: 12, color: isFavourited(folder._id)?'#f59e0b':'currentColor' }} /></button>
+                                  <button className="tcdn-icon-btn danger" onClick={(e)=>{e.stopPropagation();confirmDeleteFolder(folder)}}><DeleteIcon sx={{ fontSize: 12 }} /></button>
+                                </>
+                              )}
                             </>}
                           </td>
                         </tr>
                       ))}
                       {sortedImages.map((image, idx) => (
                         <tr key={image._id + '_' + idx} className="tcdn-table-row">
-                          <td><div className="tcdn-table-name-cell">{image.type==='video'?<MovieIcon sx={{ fontSize: 14, color: '#5c9eff' }} />:(image.type==='document' || image.type==='audio' || image.type==='binary' || image.type==='code')?<FileIcon size={16} extension={image.originalName?.split('.').pop()} mimeType={image.mimeType} />:<div className="tcdn-table-thumb"><img src={image.cdnUrl + '?inline=1'} alt=""/></div>}<span>{image.originalName}</span></div></td>
+                          <td>
+                            <div className="tcdn-table-name-cell">
+                              {image.type==='video'?<MovieIcon sx={{ fontSize: 14, color: '#5c9eff' }} />:(image.type==='document' || image.type==='audio' || image.type==='binary' || image.type==='code')?<FileIcon size={16} extension={image.originalName?.split('.').pop()} mimeType={image.mimeType} />:<div className="tcdn-table-thumb"><img src={image.cdnUrl + '?inline=1'} alt=""/></div>}
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                {image.isTrashed && <span style={{ fontSize: '10px', background: '#fee2e2', color: '#ef4444', padding: '1px 4px', borderRadius: '4px', fontWeight: 700, flexShrink: 0 }}>TRASH</span>}
+                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{image.originalName}</span>
+                              </div>
+                            </div>
+                          </td>
                           <td><span className={`tcdn-badge ${image.type}`}>{image.mimeType?.split('/')[1]?.toUpperCase()||'FILE'}</span></td>
                           <td>{formatSize(image.size)}</td><td>{formatDate(image.createdAt)}</td>
                           <td><div className="tcdn-table-url"><span className="tcdn-url-truncate">{image.cdnUrl}</span><button className={`tcdn-copy-url ${copiedId===image._id?'copied':''}`} onClick={()=>copyUrl(image)}>{copiedId===image._id?<CheckIcon sx={{ fontSize: 10 }} />:<LinkIcon sx={{ fontSize: 10 }} />} Copy</button></div></td>
@@ -2217,10 +2366,19 @@ const DashboardView = () => {
                             <button className="tcdn-icon-btn" onClick={(e) => { e.stopPropagation(); openInNewTab(image) }} title="Open in new tab"><OpenInNewIcon sx={{ fontSize: 14 }} /></button>
                             <button className="tcdn-icon-btn" onClick={(e)=>{ e.stopPropagation(); openAsset(image)}} title="Preview"><VisibilityIcon sx={{ fontSize: 14 }} /></button>
                             {!isViewer&&<>
-                              <button className="tcdn-icon-btn" onClick={()=>openRenameImage(image)}><EditIcon sx={{ fontSize: 12 }} /></button>
-                              <button className="tcdn-icon-btn" onClick={()=>openMoveImage(image)}><FolderIcon sx={{ fontSize: 12 }} /></button>
-                              <button className="tcdn-icon-btn" onClick={()=>toggleFavourite(image)}><StarIcon sx={{ fontSize: 12, color: isFavourited(image._id)?'#f59e0b':'currentColor' }} /></button>
-                              <button className="tcdn-icon-btn danger" onClick={()=>confirmDeleteImage(image)}><DeleteIcon sx={{ fontSize: 12 }} /></button>
+                              {image.isTrashed ? (
+                                <>
+                                  <button className="tcdn-icon-btn" title="Restore" onClick={(e)=>{e.stopPropagation();trashStore.restoreItem(image._id, 'image')}}><UndoIcon sx={{ fontSize: 12 }} /></button>
+                                  <button className="tcdn-icon-btn danger" title="Delete Permanently" onClick={(e)=>{e.stopPropagation();trashStore.permanentDelete(image._id, 'image')}}><DeleteIcon sx={{ fontSize: 12 }} /></button>
+                                </>
+                              ) : (
+                                <>
+                                  <button className="tcdn-icon-btn" onClick={(e)=>{e.stopPropagation();openRenameImage(image)}}><EditIcon sx={{ fontSize: 12 }} /></button>
+                                  <button className="tcdn-icon-btn" onClick={(e)=>{e.stopPropagation();openMoveImage(image)}}><FolderIcon sx={{ fontSize: 12 }} /></button>
+                                  <button className="tcdn-icon-btn" onClick={(e)=>{e.stopPropagation();toggleFavourite(image)}}><StarIcon sx={{ fontSize: 12, color: isFavourited(image._id)?'#f59e0b':'currentColor' }} /></button>
+                                  <button className="tcdn-icon-btn danger" onClick={(e)=>{e.stopPropagation();confirmDeleteImage(image)}}><DeleteIcon sx={{ fontSize: 12 }} /></button>
+                                </>
+                              )}
                             </>}
                           </td>
                         </tr>
@@ -2306,7 +2464,21 @@ const DashboardView = () => {
                   </div>
                 </div>
 
-                <div>
+                <div style={{ marginTop: '16px' }}>
+                  <div className="tcdn-modal-sub" style={{ marginBottom: '8px', fontWeight: 600 }}>
+                    Reason (Optional)
+                  </div>
+                  <input
+                    type="text"
+                    className="tcdn-modal-input"
+                    value={storageModal.reason}
+                    onChange={e => setStorageModal(p => ({ ...p, reason: e.target.value }))}
+                    placeholder="Why do you need more storage?"
+                    onKeyDown={e => e.key === 'Enter' && handleRequestStorage()}
+                  />
+                </div>
+
+                <div style={{ marginTop: '16px' }}>
                   <div className="tcdn-modal-sub">
                     Your request will be sent directly to the admin for review.
                   </div>
@@ -2366,6 +2538,24 @@ const DashboardView = () => {
                     This storage request will be rejected immediately.
                   </div>
                 )}
+                <div style={{ marginTop: '16px' }}>
+                  <div className="tcdn-modal-sub" style={{ marginBottom: '8px', fontWeight: 600 }}>
+                    Remarks (Optional)
+                  </div>
+                  <input
+                    type="text"
+                    className="tcdn-modal-input"
+                    value={adminStorageReason}
+                    onChange={e => setAdminStorageReason(e.target.value)}
+                    placeholder="Leave a message for the user"
+                    onKeyDown={e => {
+                        if (e.key === 'Enter' && !adminStorageProcessing) {
+                            if (adminStorageAction.action === 'approve' && (!adminStorageQuota || Number(adminStorageQuota) <= 0)) return;
+                            handleAdminStorageAction(adminStorageAction.reqId, adminStorageAction.action);
+                        }
+                    }}
+                  />
+                </div>
               </div>
               <div className="tcdn-modal-foot">
                 <button className="tcdn-modal-btn ghost" onClick={() => setAdminStorageAction({ reqId: null, action: null })}>Cancel</button>
@@ -2550,7 +2740,7 @@ const DashboardView = () => {
                 </div>
               </div>
               <div style={{flex:1,overflow:'hidden',display:'flex',alignItems:'center',justifyContent:'center',background:'#f0f5ff'}}>
-                {modal.viewer.type==='image'&&<img src={modal.viewer.url + '?inline=1'} alt={modal.viewer.title} style={{maxWidth:'100%',maxHeight:'100%',objectFit:'contain'}}/>}
+                {modal.viewer.type==='image'&&<img src={modal.viewer.url} alt={modal.viewer.title} style={{maxWidth:'100%',maxHeight:'100%',objectFit:'contain'}}/>}
                 {modal.viewer.type==='video'&&<video src={modal.viewer.url} controls autoPlay style={{width:'100%',height:'100%'}}/>}
                 {modal.viewer.type==='audio'&&<audio src={modal.viewer.url} controls autoPlay style={{width:'100%',marginTop:'20px'}}/>}
                 {(modal.viewer.type==='pdf'||modal.viewer.type==='office')&&<iframe src={modal.viewer.url?.startsWith('blob:') ? `${modal.viewer.url}#toolbar=0` : `${modal.viewer.url}${modal.viewer.url?.includes('?') ? '&' : '?'}cb=${Date.now()}#toolbar=0`} style={{width:'100%',height:'100%',border:'none'}} title={modal.viewer.title}/>}

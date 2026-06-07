@@ -1,5 +1,6 @@
 import { Toaster } from 'react-hot-toast'
 import ConfirmModal from '../components/ConfirmModal'
+import DisableRightClick from '../components/DisableRightClick'
 import './globals.css'
 
 export const metadata = {
@@ -45,6 +46,7 @@ export default function RootLayout({
             },
           }}
         />
+        <DisableRightClick />
         
         {/* Global Warning/Confirm Modal */}
         <ConfirmModal />

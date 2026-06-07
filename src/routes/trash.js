@@ -6,6 +6,7 @@ const { updateUserUsage } = require('../utils/quotaHelper');
 const workspaceAuth = require('../middleware/workspaceAuth');
 const Workspace = require('../models/Workspace');
 const { deleteGridFSFile } = require('../utils/gridfsHelper');
+const { invalidateSet } = require('../utils/redisCache');
 
 const roleHierarchy = { 'Owner': 4, 'Admin': 3, 'Member': 2, 'Viewer': 1 };
 
@@ -42,6 +43,23 @@ async function hardDeleteFolderCascade(folderId, userFilterId) {
     return totalSize;
 }
 
+// Helper: Recursively restore all subfolders and their assets
+async function restoreFolderCascade(folderId) {
+    const childFolders = await Folder.find({ parentId: folderId });
+    for (const child of childFolders) {
+        child.isTrashed = false;
+        child.trashedAt = null;
+        await child.save();
+        await restoreFolderCascade(child._id);
+    }
+    const assets = await Asset.find({ folderId });
+    for (const asset of assets) {
+        asset.isTrashed = false;
+        asset.trashedAt = null;
+        await asset.save();
+    }
+}
+
 // GET /api/trash — List all trashed items for user
 router.get('/', authMiddleware, workspaceAuth('Viewer'), async (req, res) => {
     try {
@@ -55,8 +73,25 @@ router.get('/', authMiddleware, workspaceAuth('Viewer'), async (req, res) => {
             filter.workspaceId = null;
         }
 
-        const folders = await Folder.find(filter).sort({ trashedAt: -1 });
-        const images = await Asset.find(filter).sort({ trashedAt: -1 });
+        const allFolders = await Folder.find(filter).sort({ trashedAt: -1 }).lean();
+        const allImages = await Asset.find(filter).sort({ trashedAt: -1 }).lean();
+
+        // Create a Set of all trashed folder IDs for quick lookup
+        const trashedFolderIds = new Set(allFolders.map(f => f._id.toString()));
+
+        // Filter out folders and images whose parent folder is ALSO in the trash
+        // This ensures the trash root only shows the top-level items that were deleted.
+        const folders = allFolders.filter(f => {
+            const hasParent = f.parentId && trashedFolderIds.has(f.parentId.toString());
+            if (hasParent) console.log(`Hiding folder ${f.name} because parent is trashed`);
+            return !hasParent;
+        });
+        const images = allImages.filter(img => {
+            const hasParent = img.folderId && trashedFolderIds.has(img.folderId.toString());
+            if (hasParent) console.log(`Hiding image ${img.originalName} because folder ${img.folderId} is trashed`);
+            return !hasParent;
+        });
+
         res.json({ folders, images });
     } catch (err) {
         console.error('List trash error:', err);
@@ -91,6 +126,18 @@ router.post('/restore', authMiddleware, async (req, res) => {
         target.isTrashed = false;
         target.trashedAt = null;
         await target.save();
+        
+        if (type === 'folder') {
+            await restoreFolderCascade(target._id);
+        }
+        
+        // Invalidate cache and trigger UI update
+        const io = req.app.get('io');
+        const room = target.workspaceId ? target.workspaceId.toString() : target.userId.toString();
+        await invalidateSet(`keys:folders:${room}`);
+        await invalidateSet(`keys:images:${room}`);
+        io.to(room).emit(type === 'folder' ? 'FOLDER_UPDATED' : 'IMAGE_UPDATED', target);
+        
         res.json({ message: 'Item restored successfully' });
     } catch (err) {
         console.error('Restore item error:', err);
