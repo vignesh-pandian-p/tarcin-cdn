@@ -1,5 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // Turbopack configuration to silence warning
+  turbopack: {},
   // Enable gzip compression for all responses
   compress: true,
 
