@@ -14,7 +14,17 @@ export const useExplorerStore = create((set, get) => ({
     loading: false,
     error: '',
     activeRequestId: 0,
+    selectedIds: [],
 
+    setSelectedIds: (ids) => set({ selectedIds: ids }),
+    clearSelectedIds: () => set({ selectedIds: [] }),
+    toggleSelectedId: (id) => set((state) => {
+        if (state.selectedIds.includes(id)) {
+            return { selectedIds: state.selectedIds.filter(i => i !== id) };
+        } else {
+            return { selectedIds: [...state.selectedIds, id] };
+        }
+    }),
     
     allFolders: [],
 

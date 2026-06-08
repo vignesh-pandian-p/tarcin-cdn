@@ -34,6 +34,25 @@ const nextConfig = {
       },
     ];
   },
+
+  webpack(config, { isServer }) {
+    // Enable WASM module support (required for @duckdb/duckdb-wasm)
+    config.experiments = {
+      ...config.experiments,
+      asyncWebAssembly: true,
+      layers: true,
+    };
+
+    // DuckDB-WASM is browser-only — prevent it from being bundled for SSR
+    if (isServer) {
+      config.externals = [
+        ...(Array.isArray(config.externals) ? config.externals : [config.externals]),
+        '@duckdb/duckdb-wasm',
+      ];
+    }
+
+    return config;
+  },
 };
 
-module.exports = nextConfig;
+module.exports = nextConfig;

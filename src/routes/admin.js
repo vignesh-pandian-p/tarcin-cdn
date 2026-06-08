@@ -11,6 +11,7 @@ const Notification = require('../models/Notification');
 const StorageRequest = require('../models/StorageRequest');
 const Workspace = require('../models/Workspace');
 const Log = require('../models/Log');
+const { logAction } = require('../utils/logger');
 
 const router = express.Router();
 
@@ -405,16 +406,19 @@ router.post('/storage-requests/:id/approve', async (req, res) => {
         storageReq.approvedQuotaMB = approvedMB;
         storageReq.reviewedAt = new Date();
         storageReq.reviewedBy = req.user?.userId || 'admin';
+        if (req.body.reason && req.body.reason.trim()) {
+            storageReq.adminRemarks = req.body.reason.trim();
+        }
         await storageReq.save();
 
         const io = req.app.get('io');
-        const adminMessage = `${user.username}'s storage request was approved.\n\nRequested Quota: ${storageReq.requestedQuotaMB} MB\nApproved Quota: ${approvedMB} MB\nReviewed By: ${reviewer}\nReviewed On: ${storageReq.reviewedAt.toLocaleString()}`;
+        const adminMessage = `${user.username}'s storage request was approved.\n\nRequested Quota: ${storageReq.requestedQuotaMB} MB\nApproved Quota: ${approvedMB} MB\nReviewed By: ${reviewer}\nReviewed On: ${storageReq.reviewedAt.toLocaleString()}${storageReq.adminRemarks ? `\n\nAdmin Remarks: ${storageReq.adminRemarks}` : ''}`;
 
         // Notify the user of approval
         const userNotif = await Notification.create({
             userId: user.userId,
             title: 'Storage Request Approved',
-            message: `Your storage increase request has been approved.\n\nRequested Quota: ${storageReq.requestedQuotaMB} MB\nApproved Quota: ${approvedMB} MB\nApproved On: ${storageReq.reviewedAt.toLocaleString()}\n\nYour storage quota has been updated successfully.`,
+            message: `Your storage increase request has been approved.\n\nRequested Quota: ${storageReq.requestedQuotaMB} MB\nApproved Quota: ${approvedMB} MB\nApproved On: ${storageReq.reviewedAt.toLocaleString()}${storageReq.adminRemarks ? `\n\nAdmin Remarks: ${storageReq.adminRemarks}` : ''}\n\nYour storage quota has been updated successfully.`,
             type: 'STORAGE_APPROVED',
             metadata: {
                 storageRequestId: storageReq._id,
@@ -452,6 +456,8 @@ router.post('/storage-requests/:id/approve', async (req, res) => {
             io.to(user.userId).emit('STORAGE_REQUEST_UPDATED', storageReq);
         }
 
+        await logAction(req.user, 'STORAGE_APPROVED', `Approved ${approvedMB} MB for ${user.username}. Remarks: ${storageReq.adminRemarks || 'None'}`, req);
+
         res.json({ message: 'Storage request approved successfully.', request: storageReq });
     } catch (err) {
         console.error('Approve storage error:', err);
@@ -473,19 +479,22 @@ router.post('/storage-requests/:id/reject', async (req, res) => {
         storageReq.status = 'Rejected';
         storageReq.reviewedAt = new Date();
         storageReq.reviewedBy = req.user?.userId || 'admin';
+        if (req.body.reason && req.body.reason.trim()) {
+            storageReq.adminRemarks = req.body.reason.trim();
+        }
         await storageReq.save();
 
         const user = await User.findOne({ userId: storageReq.userId });
         const io = req.app.get('io');
         const reviewer = req.user?.username || req.user?.userId || 'admin';
-        const adminMessage = `${storageReq.username}'s storage request was rejected.\n\nRequested Quota: ${storageReq.requestedQuotaMB} MB\nReviewed By: ${reviewer}\nReviewed On: ${storageReq.reviewedAt.toLocaleString()}`;
+        const adminMessage = `${storageReq.username}'s storage request was rejected.\n\nRequested Quota: ${storageReq.requestedQuotaMB} MB\nReviewed By: ${reviewer}\nReviewed On: ${storageReq.reviewedAt.toLocaleString()}${storageReq.adminRemarks ? `\n\nAdmin Remarks: ${storageReq.adminRemarks}` : ''}`;
 
         if (user) {
             // Notify the user of denial
             const userNotif = await Notification.create({
                 userId: user.userId,
                 title: 'Storage Request Denied',
-                message: `We regret to inform you that your storage increase request has been denied.\n\nRequested Quota: ${storageReq.requestedQuotaMB} MB\n\nFor further clarification, please contact your administrator.\n\nDate: ${storageReq.reviewedAt.toLocaleString()}`,
+                message: `We regret to inform you that your storage increase request has been denied.\n\nRequested Quota: ${storageReq.requestedQuotaMB} MB\n\nFor further clarification, please contact your administrator.\n\nDate: ${storageReq.reviewedAt.toLocaleString()}${storageReq.adminRemarks ? `\n\nAdmin Remarks: ${storageReq.adminRemarks}` : ''}`,
                 type: 'STORAGE_REJECTED',
                 metadata: {
                     storageRequestId: storageReq._id,
@@ -521,9 +530,30 @@ router.post('/storage-requests/:id/reject', async (req, res) => {
             storageRequest: storageReq
         });
 
+        await logAction(req.user, 'STORAGE_REJECTED', `Rejected storage request for ${storageReq.username}. Remarks: ${storageReq.adminRemarks || 'None'}`, req);
+
         res.json({ message: 'Storage request rejected.', request: storageReq });
     } catch (err) {
         console.error('Reject storage error:', err);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
+// ─── DELETE /api/admin/storage-requests/:id ────────────────────────────────────
+router.delete('/storage-requests/:id', async (req, res) => {
+    try {
+        const storageReq = await StorageRequest.findById(req.params.id);
+        if (!storageReq) {
+            return res.status(404).json({ message: 'Storage request not found.' });
+        }
+        if (storageReq.status === 'Pending') {
+            return res.status(400).json({ message: 'Cannot delete pending requests.' });
+        }
+
+        await StorageRequest.deleteOne({ _id: req.params.id });
+        res.json({ message: 'Storage request deleted.' });
+    } catch (err) {
+        console.error('Delete storage request error:', err);
         res.status(500).json({ message: 'Server error' });
     }
 });

@@ -435,7 +435,7 @@ router.post('/2fa/login', loginLimiter, async (req, res) => {
 // Allows a user to request additional storage quota.
 router.post('/request-storage', authMiddleware, async (req, res) => {
     try {
-        const { amountMB } = req.body;
+        const { amountMB, reason } = req.body;
         if (!amountMB || isNaN(amountMB) || amountMB <= 0 || !Number.isInteger(Number(amountMB))) {
             return res.status(400).json({ message: 'Valid positive integer in MB is required.' });
         }
@@ -455,8 +455,11 @@ router.post('/request-storage', authMiddleware, async (req, res) => {
             userId: user.userId,
             username: user.username,
             currentQuotaMB,
-            requestedQuotaMB: Number(amountMB)
+            requestedQuotaMB: Number(amountMB),
+            reason: reason ? reason.trim() : ''
         });
+
+        await logAction(user, 'STORAGE_REQUESTED', `Requested ${amountMB} MB. Reason: ${reason ? reason.trim() : 'None'}`, req);
 
         const requestedAtLabel = storageReq.createdAt.toLocaleString();
 
@@ -480,24 +483,24 @@ router.post('/request-storage', authMiddleware, async (req, res) => {
         
         // Notify each admin
         for (const admin of admins) {
-            const notif = await Notification.create({
+            const adminNotif = await Notification.create({
                 userId: admin.userId,
                 title: 'Storage Increase Request',
-                message: `${user.username} has requested an additional ${amountMB} MB of storage. You can manage this from the Storage Requests tab.`,
-                type: 'SYSTEM',
+                message: `${user.username} has requested an additional ${storageReq.requestedQuotaMB} MB of storage. You can manage this from the Storage Requests tab.${reason && reason.trim() ? `\n\nReason: ${reason.trim()}` : ''}`,
+                type: 'STORAGE_REQUEST_RECEIVED',
                 metadata: {
                     storageRequestId: storageReq._id,
-                    requestingUserId: user.userId,
-                    requestingUsername: user.username,
-                    currentQuotaMB,
-                    requestedMB: Number(amountMB),
+                    requestedBy: user.username,
+                    requestedMB: storageReq.requestedQuotaMB,
+                    currentQuotaMB: storageReq.currentQuotaMB,
                     requestedAt: storageReq.createdAt,
-                    status: 'pending'
+                    status: storageReq.status,
+                    reason: storageReq.reason
                 }
             });
 
             if (io) {
-                io.to(admin.userId).emit('NOTIFICATION_ADDED', notif);
+                io.to(admin.userId).emit('NOTIFICATION_ADDED', adminNotif);
                 io.to(admin.userId).emit('STORAGE_REQUEST_UPDATED', storageReq);
             }
         }
@@ -521,6 +524,26 @@ router.get('/storage-requests', authMiddleware, async (req, res) => {
         res.json(requests);
     } catch (err) {
         console.error('Get storage requests error:', err);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
+// ─── DELETE /api/auth/storage-requests/:id ────────────────────────────────────
+router.delete('/storage-requests/:id', authMiddleware, async (req, res) => {
+    try {
+        const reqId = req.params.id;
+        const storageReq = await StorageRequest.findOne({ _id: reqId, userId: req.user.userId });
+        if (!storageReq) {
+            return res.status(404).json({ message: 'Storage request not found.' });
+        }
+        if (storageReq.status === 'Pending') {
+            return res.status(400).json({ message: 'Cannot delete pending requests.' });
+        }
+
+        await StorageRequest.deleteOne({ _id: reqId });
+        res.json({ message: 'Storage request deleted.' });
+    } catch (err) {
+        console.error('Delete storage request error:', err);
         res.status(500).json({ message: 'Server error' });
     }
 });

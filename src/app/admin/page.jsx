@@ -40,6 +40,28 @@ export default function AdminView() {
   const [workspaces, setWorkspaces] = useState([])
   const [logs, setLogs] = useState([])
   const [view, setView] = useState('users')
+  const [logsPage, setLogsPage] = useState(1)
+  const [logActionFilter, setLogActionFilter] = useState('all')
+  const [logUserFilter, setLogUserFilter] = useState('all')
+  const LOGS_PER_PAGE = 10
+  const logActionOptions = useMemo(() => (
+    [...new Set(logs.map(log => log.action).filter(Boolean))].sort((a, b) => a.localeCompare(b))
+  ), [logs])
+  const logUserOptions = useMemo(() => (
+    [...new Map(logs.filter(log => log.userId).map(log => [log.userId, log.username || log.userId])).entries()]
+      .sort((a, b) => a[1].localeCompare(b[1]))
+  ), [logs])
+  const filteredLogs = useMemo(() => logs.filter(log => {
+    if (logActionFilter !== 'all' && log.action !== logActionFilter) return false
+    if (logUserFilter !== 'all' && log.userId !== logUserFilter) return false
+    return true
+  }), [logs, logActionFilter, logUserFilter])
+  const paginatedLogs = useMemo(() => {
+    const start = (logsPage - 1) * LOGS_PER_PAGE
+    return filteredLogs.slice(start, start + LOGS_PER_PAGE)
+  }, [filteredLogs, logsPage])
+  const totalLogPages = Math.ceil(filteredLogs.length / LOGS_PER_PAGE) || 1
+
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [isMounted, setIsMounted] = useState(false)
@@ -189,10 +211,20 @@ export default function AdminView() {
   }, [token])
 
   useEffect(() => {
+    if (token) {
+      fetchWorkspaces()
+    }
+  }, [token])
+
+  useEffect(() => {
     if (view === 'users') fetchUsers()
     else if (view === 'workspaces') fetchWorkspaces()
     else if (view === 'logs') fetchLogs()
   }, [view])
+
+  useEffect(() => {
+    setLogsPage(1)
+  }, [logActionFilter, logUserFilter])
 
   if (!isMounted) return null
 
@@ -246,7 +278,7 @@ export default function AdminView() {
           <div className="adm-stats">
             <div className="adm-stat-card">
               <div className="adm-stat-icon-wrap" style={{ background: 'rgba(96,165,250,0.12)' }}>
-                <GroupIcon sx={{ fontSize: 18, color: '#5c9eff' }} />
+                <svg xmlns="http://www.w3.org/2000/svg" height="18px" viewBox="0 -960 960 960" width="18px" fill="#5c9eff"><path d="M287-527q-47-47-47-113t47-113q47-47 113-47t113 47q47 47 47 113t-47 113q-47 47-113 47t-113-47ZM80-160v-112q0-33 17-62t47-44q51-26 115-44t141-18h14q6 0 12 2-8 18-13.5 37.5T404-360h-4q-71 0-127.5 18T180-306q-9 5-14.5 14t-5.5 20v32h252q6 21 16 41.5t22 38.5H80Zm560 40-12-60q-12-5-22.5-10.5T584-204l-58 18-40-68 46-40q-2-14-2-26t2-26l-46-40 40-68 58 18q11-8 21.5-13.5T628-460l12-60h80l12 60q12 5 22.5 11t21.5 15l58-20 40 70-46 40q2 12 2 25t-2 25l46 40-40 68-58-18q-11 8-21.5 13.5T732-180l-12 60h-80Zm96.5-143.5Q760-287 760-320t-23.5-56.5Q713-400 680-400t-56.5 23.5Q600-353 600-320t23.5 56.5Q647-240 680-240t56.5-23.5Zm-280-320Q480-607 480-640t-23.5-56.5Q433-720 400-720t-56.5 23.5Q320-673 320-640t23.5 56.5Q367-560 400-560t56.5-23.5ZM400-640Zm12 400Z"/></svg>
               </div>
               <div>
                 <div className="adm-stat-value">{users.length}</div>
@@ -255,7 +287,7 @@ export default function AdminView() {
             </div>
             <div className="adm-stat-card">
               <div className="adm-stat-icon-wrap" style={{ background: 'rgba(167,139,250,0.12)' }}>
-                <StorageIcon sx={{ fontSize: 18, color: '#a78bfa' }} />
+                <svg xmlns="http://www.w3.org/2000/svg" height="18px" viewBox="0 -960 960 960" width="18px" fill="#a78bfa"><path d="M0-240v-63q0-43 44-70t116-27q13 0 25 .5t23 2.5q-14 21-21 44t-7 48v65H0Zm240 0v-65q0-32 17.5-58.5T307-410q32-20 76.5-30t96.5-10q53 0 97.5 10t76.5 30q32 20 49 46.5t17 58.5v65H240Zm540 0v-65q0-26-6.5-49T754-397q11-2 22.5-2.5t23.5-.5q72 0 116 26.5t44 70.5v63H780Zm-455-80h311q-10-20-55.5-35T480-370q-55 0-100.5 15T325-320ZM160-440q-33 0-56.5-23.5T80-520q0-34 23.5-57t56.5-23q34 0 57 23t23 57q0 33-23 56.5T160-440Zm640 0q-33 0-56.5-23.5T720-520q0-34 23.5-57t56.5-23q34 0 57 23t23 57q0 33-23 56.5T800-440Zm-320-40q-50 0-85-35t-35-85q0-51 35-85.5t85-34.5q51 0 85.5 34.5T600-600q0 50-34.5 85T480-480Zm0-80q17 0 28.5-11.5T520-600q0-17-11.5-28.5T480-640q-17 0-28.5 11.5T440-600q0 17 11.5 28.5T480-560Zm1 240Zm-1-280Z"/></svg>
               </div>
               <div>
                 <div className="adm-stat-value">{workspaces.length}</div>
@@ -285,10 +317,10 @@ export default function AdminView() {
           {/* View Switcher Tabs */}
           <div className="adm-tabs">
             <button className={`adm-tab ${view === 'users' ? 'active' : ''}`} onClick={() => setView('users')}>
-              <GroupIcon sx={{ fontSize: 14 }} /> User Management
+              <svg xmlns="http://www.w3.org/2000/svg" height="14px" viewBox="0 -960 960 960" width="14px" fill="currentColor"><path d="M287-527q-47-47-47-113t47-113q47-47 113-47t113 47q47 47 47 113t-47 113q-47 47-113 47t-113-47ZM80-160v-112q0-33 17-62t47-44q51-26 115-44t141-18h14q6 0 12 2-8 18-13.5 37.5T404-360h-4q-71 0-127.5 18T180-306q-9 5-14.5 14t-5.5 20v32h252q6 21 16 41.5t22 38.5H80Zm560 40-12-60q-12-5-22.5-10.5T584-204l-58 18-40-68 46-40q-2-14-2-26t2-26l-46-40 40-68 58 18q11-8 21.5-13.5T628-460l12-60h80l12 60q12 5 22.5 11t21.5 15l58-20 40 70-46 40q2 12 2 25t-2 25l46 40-40 68-58-18q-11 8-21.5 13.5T732-180l-12 60h-80Zm96.5-143.5Q760-287 760-320t-23.5-56.5Q713-400 680-400t-56.5 23.5Q600-353 600-320t23.5 56.5Q647-240 680-240t56.5-23.5Zm-280-320Q480-607 480-640t-23.5-56.5Q433-720 400-720t-56.5 23.5Q320-673 320-640t23.5 56.5Q367-560 400-560t56.5-23.5ZM400-640Zm12 400Z"/></svg> User Management
             </button>
             <button className={`adm-tab ${view === 'workspaces' ? 'active' : ''}`} onClick={() => setView('workspaces')}>
-              <StorageIcon sx={{ fontSize: 14 }} /> Workspace Management
+              <svg xmlns="http://www.w3.org/2000/svg" height="14px" viewBox="0 -960 960 960" width="14px" fill="currentColor"><path d="M0-240v-63q0-43 44-70t116-27q13 0 25 .5t23 2.5q-14 21-21 44t-7 48v65H0Zm240 0v-65q0-32 17.5-58.5T307-410q32-20 76.5-30t96.5-10q53 0 97.5 10t76.5 30q32 20 49 46.5t17 58.5v65H240Zm540 0v-65q0-26-6.5-49T754-397q11-2 22.5-2.5t23.5-.5q72 0 116 26.5t44 70.5v63H780Zm-455-80h311q-10-20-55.5-35T480-370q-55 0-100.5 15T325-320ZM160-440q-33 0-56.5-23.5T80-520q0-34 23.5-57t56.5-23q34 0 57 23t23 57q0 33-23 56.5T160-440Zm640 0q-33 0-56.5-23.5T720-520q0-34 23.5-57t56.5-23q34 0 57 23t23 57q0 33-23 56.5T800-440Zm-320-40q-50 0-85-35t-35-85q0-51 35-85.5t85-34.5q51 0 85.5 34.5T600-600q0 50-34.5 85T480-480Zm0-80q17 0 28.5-11.5T520-600q0-17-11.5-28.5T480-640q-17 0-28.5 11.5T440-600q0 17 11.5 28.5T480-560Zm1 240Zm-1-280Z"/></svg> Workspace Management
             </button>
             <button className={`adm-tab ${view === 'logs' ? 'active' : ''}`} onClick={() => setView('logs')}>
               <HistoryIcon sx={{ fontSize: 14 }} /> Logs
@@ -298,8 +330,8 @@ export default function AdminView() {
           {/* Toolbar */}
           <div className="adm-toolbar">
             <h2 className="adm-title">
-              {view === 'users' ? <><GroupIcon sx={{ fontSize: 16 }} /> User Management</> 
-               : view === 'workspaces' ? <><StorageIcon sx={{ fontSize: 16 }} /> Workspace Management</>
+              {view === 'users' ? <><svg xmlns="http://www.w3.org/2000/svg" height="16px" viewBox="0 -960 960 960" width="16px" fill="currentColor"><path d="M287-527q-47-47-47-113t47-113q47-47 113-47t113 47q47 47 47 113t-47 113q-47 47-113 47t-113-47ZM80-160v-112q0-33 17-62t47-44q51-26 115-44t141-18h14q6 0 12 2-8 18-13.5 37.5T404-360h-4q-71 0-127.5 18T180-306q-9 5-14.5 14t-5.5 20v32h252q6 21 16 41.5t22 38.5H80Zm560 40-12-60q-12-5-22.5-10.5T584-204l-58 18-40-68 46-40q-2-14-2-26t2-26l-46-40 40-68 58 18q11-8 21.5-13.5T628-460l12-60h80l12 60q12 5 22.5 11t21.5 15l58-20 40 70-46 40q2 12 2 25t-2 25l46 40-40 68-58-18q-11 8-21.5 13.5T732-180l-12 60h-80Zm96.5-143.5Q760-287 760-320t-23.5-56.5Q713-400 680-400t-56.5 23.5Q600-353 600-320t23.5 56.5Q647-240 680-240t56.5-23.5Zm-280-320Q480-607 480-640t-23.5-56.5Q433-720 400-720t-56.5 23.5Q320-673 320-640t23.5 56.5Q367-560 400-560t56.5-23.5ZM400-640Zm12 400Z"/></svg> User Management</> 
+               : view === 'workspaces' ? <><svg xmlns="http://www.w3.org/2000/svg" height="16px" viewBox="0 -960 960 960" width="16px" fill="currentColor"><path d="M0-240v-63q0-43 44-70t116-27q13 0 25 .5t23 2.5q-14 21-21 44t-7 48v65H0Zm240 0v-65q0-32 17.5-58.5T307-410q32-20 76.5-30t96.5-10q53 0 97.5 10t76.5 30q32 20 49 46.5t17 58.5v65H240Zm540 0v-65q0-26-6.5-49T754-397q11-2 22.5-2.5t23.5-.5q72 0 116 26.5t44 70.5v63H780Zm-455-80h311q-10-20-55.5-35T480-370q-55 0-100.5 15T325-320ZM160-440q-33 0-56.5-23.5T80-520q0-34 23.5-57t56.5-23q34 0 57 23t23 57q0 33-23 56.5T160-440Zm640 0q-33 0-56.5-23.5T720-520q0-34 23.5-57t56.5-23q34 0 57 23t23 57q0 33-23 56.5T800-440Zm-320-40q-50 0-85-35t-35-85q0-51 35-85.5t85-34.5q51 0 85.5 34.5T600-600q0 50-34.5 85T480-480Zm0-80q17 0 28.5-11.5T520-600q0-17-11.5-28.5T480-640q-17 0-28.5 11.5T440-600q0 17 11.5 28.5T480-560Zm1 240Zm-1-280Z"/></svg> Workspace Management</>
                : <><HistoryIcon sx={{ fontSize: 16 }} /> System Logs</>}
             </h2>
             {view === 'users' && (
@@ -371,6 +403,37 @@ export default function AdminView() {
                 </tbody>
               </table>
             ) : view === 'logs' ? (
+              <>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', padding: '14px 16px', background: '#fff', borderBottom: '1px solid #e2e8f0' }}>
+                <select
+                  value={logActionFilter}
+                  onChange={(e) => setLogActionFilter(e.target.value)}
+                  style={{ minWidth: 180, padding: '9px 12px', border: '1px solid #cbd5e1', borderRadius: '8px', background: '#fff', color: '#334155', fontSize: '13px', fontWeight: 600, outline: 'none' }}
+                >
+                  <option value="all">All actions</option>
+                  {logActionOptions.map(action => <option key={action} value={action}>{action}</option>)}
+                </select>
+                <select
+                  value={logUserFilter}
+                  onChange={(e) => setLogUserFilter(e.target.value)}
+                  style={{ minWidth: 180, padding: '9px 12px', border: '1px solid #cbd5e1', borderRadius: '8px', background: '#fff', color: '#334155', fontSize: '13px', fontWeight: 600, outline: 'none' }}
+                >
+                  <option value="all">All users</option>
+                  {logUserOptions.map(([userId, username]) => <option key={userId} value={userId}>{username}</option>)}
+                </select>
+                {(logActionFilter !== 'all' || logUserFilter !== 'all') && (
+                  <button
+                    type="button"
+                    onClick={() => { setLogActionFilter('all'); setLogUserFilter('all') }}
+                    style={{ padding: '9px 12px', border: '1px solid #cbd5e1', borderRadius: '8px', background: '#f8fafc', color: '#2563eb', fontSize: '13px', fontWeight: 800, cursor: 'pointer' }}
+                  >
+                    Clear filters
+                  </button>
+                )}
+                <span style={{ marginLeft: 'auto', fontSize: '12px', color: '#94a3b8', fontWeight: 700 }}>
+                  Showing {filteredLogs.length} of {logs.length}
+                </span>
+              </div>
               <table className="adm-table">
                 <thead>
                   <tr>
@@ -378,10 +441,10 @@ export default function AdminView() {
                   </tr>
                 </thead>
                 <tbody>
-                  {logs.length === 0 ? (
+                  {filteredLogs.length === 0 ? (
                     <tr><td colSpan="5" style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>No logs found.</td></tr>
                   ) : (
-                    logs.map(log => (
+                    paginatedLogs.map(log => (
                       <tr key={log._id} className="adm-table-row">
                         <td style={{ fontSize: '12.5px', color: '#64748b', whiteSpace: 'nowrap' }}>{new Date(log.timestamp).toLocaleString('en-GB')}</td>
                         <td style={{ fontWeight: 600, color: '#1e293b' }}>{log.username}</td>
@@ -393,6 +456,14 @@ export default function AdminView() {
                   )}
                 </tbody>
               </table>
+              {totalLogPages > 1 && (
+                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '16px', padding: '16px', borderTop: '1px solid #e2e8f0', background: '#fff', borderBottomLeftRadius: '16px', borderBottomRightRadius: '16px' }}>
+                  <button disabled={logsPage === 1} onClick={() => setLogsPage(p => p - 1)} style={{ padding: '6px 14px', borderRadius: '8px', border: '1px solid #cbd5e1', background: logsPage === 1 ? '#f8fafc' : '#fff', color: logsPage === 1 ? '#94a3b8' : '#334155', cursor: logsPage === 1 ? 'not-allowed' : 'pointer', fontWeight: 600, fontSize: '13px' }}>Previous</button>
+                  <span style={{ fontSize: '13px', color: '#64748b', fontWeight: 500 }}>Page {logsPage} of {totalLogPages}</span>
+                  <button disabled={logsPage === totalLogPages} onClick={() => setLogsPage(p => p + 1)} style={{ padding: '6px 14px', borderRadius: '8px', border: '1px solid #cbd5e1', background: logsPage === totalLogPages ? '#f8fafc' : '#fff', color: logsPage === totalLogPages ? '#94a3b8' : '#334155', cursor: logsPage === totalLogPages ? 'not-allowed' : 'pointer', fontWeight: 600, fontSize: '13px' }}>Next</button>
+                </div>
+              )}
+              </>
             ) : (
               <table className="adm-table">
                 <thead>

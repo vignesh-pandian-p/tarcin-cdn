@@ -3,13 +3,25 @@ import AutorenewIcon from '@mui/icons-material/Autorenew';
 import ErrorIcon from '@mui/icons-material/Error';
 import InsertDriveFileIcon from '@mui/icons-material/InsertDriveFile';
 import FileDownloadIcon from '@mui/icons-material/FileDownload';
+import FolderIcon from '@mui/icons-material/Folder';
+import dynamic from 'next/dynamic';
+const PDFViewer = dynamic(() => import('../../../components/PDFViewer'), {
+  ssr: false,
+  loading: () => <div style={{ padding: '20px', color: '#64748b', textAlign: 'center' }}>Loading PDF Engine...</div>
+});
 
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams } from 'next/navigation'
 
 import api from '../../../api/axios'
 import { API_BASE_URL } from '../../../config/env'
 import { useAuthStore } from '../../../stores/useAuthStore'
+
+function addCdnViewParams(url, eventId, extra = {}) {
+  const [base, hash] = String(url || '').split('#')
+  const params = new URLSearchParams({ ...extra, view: '1', ve: eventId })
+  return `${base}${base.includes('?') ? '&' : '?'}${params.toString()}${hash ? `#${hash}` : ''}`
+}
 
 export default function ViewAssetPage() {
   const { id } = useParams()
@@ -17,24 +29,25 @@ export default function ViewAssetPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [viewer, setViewer] = useState(null)
-  const viewTracked = useRef(false)  // guard: track at most ONE view per page mount
+  const viewEventId = useRef('')
+  const viewTracked = useRef(false)
 
   // Track view ONCE per mount — separate from the auth-dependent loader
-  useEffect(() => {
+  const getViewEventId = useCallback(() => {
+    if (!viewEventId.current) {
+      viewEventId.current = `${id}-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    }
+    return viewEventId.current
+  }, [id])
+
+  const trackRenderedView = useCallback(() => {
     if (!id || viewTracked.current) return
     viewTracked.current = true
-    api.post(`/images/track-view/${id}`).catch(() => {})
-  }, [id])
+    api.post(`/images/track-view/${id}`, { eventId: getViewEventId() }).catch(() => {})
+  }, [getViewEventId, id])
 
   useEffect(() => {
     if (!id) return
-    // Wait until auth state is loaded from localStorage
-    if (authStore.token === undefined) return
-    if (!authStore.token) {
-      setError('You must be logged in to view this asset.')
-      setLoading(false)
-      return
-    }
 
     const loadAsset = async () => {
       setLoading(true)
@@ -47,22 +60,24 @@ export default function ViewAssetPage() {
         const isConvertible = ['application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.ms-excel','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','text/csv','application/vnd.ms-powerpoint','application/vnd.openxmlformats-officedocument.presentationml.presentation','application/zip','application/x-zip-compressed'].includes(asset.mimeType)
         
         const getDownloadUrl = (a) => a?.cdnUrl?.replace('/cdn/', '/api/download/') || a?.cdnUrl
+        const eventId = getViewEventId()
+        const cdnViewUrl = (url, extra) => addCdnViewParams(url, eventId, extra)
 
         const ext = asset.originalName?.split('.').pop()?.toLowerCase() || ''
         const codeExts = new Set(['py','js','ts','jsx','tsx','java','c','cpp','cs','go','rb','php','swift','kt','rs','r','m','h','hpp','lua','pl','scala','sql','sh','bash','zsh','fish','ps1','bat','cmd','yml','yaml','toml','ini','cfg','env','dockerfile','makefile','gradle','cmake','tf','hcl','dart','vue','svelte','html','css','scss','sass','less','xml','json','md','mdx','graphql','proto','asm','s','vb','f90','jl'])
 
         if (asset.type === 'image') {
-          setViewer({ type: 'image', url: asset.cdnUrl, title: asset.originalName, downloadUrl: getDownloadUrl(asset) })
+          setViewer({ type: 'image', url: cdnViewUrl(asset.cdnUrl), title: asset.originalName, downloadUrl: getDownloadUrl(asset) })
         } else if (asset.type === 'video') {
-          setViewer({ type: 'video', url: asset.cdnUrl, title: asset.originalName, downloadUrl: getDownloadUrl(asset) })
+          setViewer({ type: 'video', url: cdnViewUrl(asset.cdnUrl), title: asset.originalName, downloadUrl: getDownloadUrl(asset) })
         } else if (asset.type === 'audio' || asset.mimeType?.startsWith('audio/')) {
-          setViewer({ type: 'audio', url: asset.cdnUrl, title: asset.originalName, downloadUrl: getDownloadUrl(asset) })
+          setViewer({ type: 'audio', url: cdnViewUrl(asset.cdnUrl), title: asset.originalName, downloadUrl: getDownloadUrl(asset) })
         } else if (asset.mimeType === 'application/pdf') {
-          setViewer({ type: 'pdf', url: asset.cdnUrl + '?raw=true', title: asset.originalName, downloadUrl: getDownloadUrl(asset) })
+          setViewer({ type: 'pdf', url: cdnViewUrl(asset.cdnUrl, { raw: 'true' }), title: asset.originalName, downloadUrl: getDownloadUrl(asset) })
         } else if ((asset.type === 'document' && textTypes.includes(asset.mimeType)) || asset.type === 'code' || codeExts.has(ext)) {
           setViewer({ type: 'text', title: asset.originalName, content: 'Loading...', downloadUrl: getDownloadUrl(asset) })
           try {
-            const fetchRes = await fetch(asset.cdnUrl + '?raw=true')
+            const fetchRes = await fetch(cdnViewUrl(asset.cdnUrl, { raw: 'true' }))
             const text = await fetchRes.text()
             setViewer(p => ({ ...p, content: text }))
           } catch {
@@ -80,14 +95,17 @@ export default function ViewAssetPage() {
             if (isZip) {
               const zipData = await response.json()
               setViewer({ type: 'zip', title: asset.originalName, zipData, downloadUrl: getDownloadUrl(asset) })
+              trackRenderedView()
             } else if (contentType.includes('application/pdf')) {
               const blob = await response.blob()
               const blobUrl = URL.createObjectURL(blob)
               setViewer({ type: 'pdf', url: blobUrl, title: asset.originalName, downloadUrl: getDownloadUrl(asset) })
+              trackRenderedView()
             } else if (contentType.includes('text/html')) {
               let htmlContent = await response.text()
               htmlContent = htmlContent.replace('</head>', '<style>.modal-head{display:none!important} .modal{max-width:none!important;border-radius:0!important;border:none!important;box-shadow:none!important;height:100vh!important;margin:0!important} body{padding:0!important;margin:0!important;background:transparent!important}</style></head>')
               setViewer({ type: 'html-doc', title: asset.originalName, content: htmlContent, downloadUrl: getDownloadUrl(asset) })
+              trackRenderedView()
             } else {
               throw new Error('Unexpected conversion format')
             }
@@ -105,7 +123,7 @@ export default function ViewAssetPage() {
     }
 
     loadAsset()
-  }, [id, authStore.token])
+  }, [id, authStore.token, getViewEventId, trackRenderedView])
 
   useEffect(() => {
     if (viewer?.title) {
@@ -191,7 +209,7 @@ export default function ViewAssetPage() {
         )}
 
         {viewer.type === 'pdf' && (
-          <iframe src={`${viewer.url}#toolbar=0`} style={{ width: '100%', height: '100%', border: 'none', background: '#fff' }} title={viewer.title} />
+          <PDFViewer fileUrl={viewer.url} />
         )}
 
         {viewer.type === 'html-doc' && (
@@ -210,7 +228,7 @@ export default function ViewAssetPage() {
             {viewer.zipData?.entries?.map((entry, idx) => (
               <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid #f1f5f9' }}>
                 <span style={{ fontSize: '14px', color: '#334155', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  {entry.isDirectory ? '📁' : '📄'} {entry.name}
+                  {entry.isDirectory ? <FolderIcon sx={{ fontSize: 17 }} /> : <InsertDriveFileIcon sx={{ fontSize: 17 }} />} {entry.name}
                 </span>
                 <span style={{ fontSize: '12px', color: '#94a3b8' }}>{entry.size ? (entry.size / 1024).toFixed(1) + ' KB' : ''}</span>
               </div>
