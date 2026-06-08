@@ -601,4 +601,209 @@ router.delete('/:id', authMiddleware, async (req, res) => {
     }
 });
 
+
+// POST /api/images/copy-batch - Copy multiple assets efficiently
+router.post('/copy-batch', authMiddleware, async (req, res) => {
+    try {
+        const { assetIds, folderId, workspaceId } = req.body;
+        if (!assetIds || !Array.isArray(assetIds) || assetIds.length === 0) {
+            return res.status(400).json({ message: 'No assets provided' });
+        }
+
+        const user = await User.findOne({ userId: req.user.userId });
+        if (!user) return res.status(404).json({ message: 'User not found' });
+
+        if (workspaceId) {
+            const targetWorkspace = await Workspace.findById(workspaceId);
+            const targetMember = targetWorkspace?.members.find(m => m.userId === req.user.userId);
+            if (!targetMember || roleHierarchy[targetMember.role] < roleHierarchy['Member']) {
+                return res.status(403).json({ message: 'Insufficient workspace permissions' });
+            }
+        }
+
+        const mongoose = require('mongoose');
+        const crypto = require('crypto');
+        const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'assets' });
+        
+        let totalSizeToAdd = 0;
+        const validAssets = [];
+
+        for (const id of assetIds) {
+            const originalAsset = await Asset.findOne({ _id: id });
+            if (!originalAsset) continue;
+
+            if (originalAsset.workspaceId) {
+                const workspace = await Workspace.findById(originalAsset.workspaceId);
+                const member = workspace?.members.find(m => m.userId === req.user.userId);
+                if (!member || roleHierarchy[member.role] < roleHierarchy['Viewer']) continue;
+            } else if (originalAsset.userId !== req.user.userId) {
+                continue;
+            }
+
+            const origFolderStr = originalAsset.folderId ? originalAsset.folderId.toString() : null;
+            const reqFolderStr = folderId ? folderId.toString() : null;
+            const origWorkspaceStr = originalAsset.workspaceId ? originalAsset.workspaceId.toString() : null;
+            const reqWorkspaceStr = workspaceId ? workspaceId.toString() : null;
+            if (origFolderStr === reqFolderStr && origWorkspaceStr === reqWorkspaceStr) continue;
+
+            validAssets.push(originalAsset);
+            totalSizeToAdd += originalAsset.size;
+        }
+
+        if (validAssets.length === 0) {
+            return res.status(400).json({ message: 'No valid files to copy or files already exist in destination' });
+        }
+
+        if (user.usedBytes + totalSizeToAdd > user.quotaBytes) {
+            return res.status(400).json({ message: 'Storage quota exceeded for batch copy' });
+        }
+
+        const copiedAssets = [];
+
+        for (const originalAsset of validAssets) {
+            const newFilename = crypto.randomBytes(16).toString('hex') + require('path').extname(originalAsset.originalName || '');
+            
+            const downloadStream = bucket.openDownloadStreamByName(originalAsset.filename);
+            const uploadStream = bucket.openUploadStream(newFilename, {
+                contentType: originalAsset.mimeType
+            });
+
+            await new Promise((resolve, reject) => {
+                downloadStream.pipe(uploadStream)
+                    .on('error', reject)
+                    .on('finish', resolve);
+            });
+
+            let baseName = originalAsset.originalName;
+            const extMatch = baseName.match(/(\.[^.]+)$/);
+            let ext = '';
+            if (extMatch) {
+                ext = extMatch[1];
+                baseName = baseName.slice(0, -ext.length);
+            }
+            if (!baseName.endsWith(' - Copy')) {
+                baseName += ' - Copy';
+            }
+            
+            let cdnUrl = workspaceId ? `${process.env.CDN_BASE_URL}/${workspaceId}/${newFilename}` : `${process.env.CDN_BASE_URL}/${req.user.userId}/${newFilename}`;
+
+            const newAsset = new Asset({
+                filename: newFilename,
+                originalName: baseName + ext,
+                mimeType: originalAsset.mimeType,
+                size: originalAsset.size,
+                type: originalAsset.type,
+                userId: req.user.userId,
+                workspaceId: workspaceId || null,
+                folderId: folderId || null,
+                cdnUrl: cdnUrl
+            });
+
+            await newAsset.save();
+            copiedAssets.push(newAsset);
+        }
+
+        const { updateUserUsage } = require('../utils/quotaHelper');
+        await updateUserUsage(req.user.userId, totalSizeToAdd, 'add');
+
+        const { invalidateSet } = require('../utils/redisCache');
+        const room = workspaceId ? workspaceId.toString() : req.user.userId.toString();
+        await invalidateSet(`keys:images:${room}`);
+
+        const io = req.app.get('io');
+        if (io) {
+            copiedAssets.forEach(asset => {
+                io.to(room).emit('ASSET_ADDED', asset);
+            });
+        }
+
+        res.json({ message: 'Batch copy successful', images: copiedAssets });
+    } catch (err) {
+        console.error('Batch copy error:', err);
+        res.status(500).json({ message: 'Server error during batch copy' });
+    }
+});
+
+// POST /api/images/:id/copy - Copy an asset
+router.post('/:id/copy', authMiddleware, async (req, res) => {
+    try {
+        const { folderId, workspaceId } = req.body;
+        const mongoose = require('mongoose');
+        const crypto = require('crypto');
+        const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'assets' });
+
+        const originalAsset = await Asset.findOne({ _id: req.params.id });
+        if (!originalAsset) return res.status(404).json({ message: 'Asset not found' });
+        
+        if (originalAsset.workspaceId) {
+            const workspace = await Workspace.findById(originalAsset.workspaceId);
+            const member = workspace?.members.find(m => m.userId === req.user.userId);
+            if (!member || roleHierarchy[member.role] < roleHierarchy['Viewer']) {
+                return res.status(403).json({ message: 'Insufficient workspace permissions' });
+            }
+        } else if (originalAsset.userId !== req.user.userId) {
+            return res.status(403).json({ message: 'Forbidden' });
+        }
+
+        const user = await User.findOne({ userId: req.user.userId });
+        if (user.usedBytes + originalAsset.size > user.quotaBytes) {
+             return res.status(400).json({ message: 'Storage limit exceeded' });
+        }
+
+        const newFilename = crypto.randomBytes(16).toString('hex') + require('path').extname(originalAsset.originalName || '');
+        
+        const downloadStream = bucket.openDownloadStreamByName(originalAsset.filename);
+        const uploadStream = bucket.openUploadStream(newFilename, {
+            contentType: originalAsset.mimeType
+        });
+
+        await new Promise((resolve, reject) => {
+            downloadStream.pipe(uploadStream)
+                .on('error', reject)
+                .on('finish', resolve);
+        });
+
+        let baseName = originalAsset.originalName;
+        const extMatch = baseName.match(/(\.[^.]+)$/);
+        let ext = '';
+        if (extMatch) {
+            ext = extMatch[1];
+            baseName = baseName.slice(0, -ext.length);
+        }
+        if (!baseName.endsWith(' - Copy')) {
+            baseName += ' - Copy';
+        }
+        
+        let cdnUrl = workspaceId ? `${process.env.CDN_BASE_URL}/${workspaceId}/${newFilename}` : `${process.env.CDN_BASE_URL}/${req.user.userId}/${newFilename}`;
+
+        const newAsset = new Asset({
+            filename: newFilename,
+            originalName: baseName + ext,
+            mimeType: originalAsset.mimeType,
+            size: originalAsset.size,
+            type: originalAsset.type,
+            userId: req.user.userId,
+            workspaceId: workspaceId || null,
+            folderId: folderId || null,
+            cdnUrl: cdnUrl
+        });
+
+        await newAsset.save();
+
+        const { updateUserUsage } = require('../utils/quotaHelper');
+        await updateUserUsage(req.user.userId, originalAsset.size, 'add');
+
+        const { invalidateSet } = require('../utils/redisCache');
+        const room = newAsset.workspaceId ? newAsset.workspaceId.toString() : newAsset.userId.toString();
+        await invalidateSet('keys:images:' + room);
+        req.app.get('io')?.to(room).emit('ASSET_ADDED', newAsset);
+
+        res.json({ message: 'Asset copied successfully', image: newAsset });
+    } catch (err) {
+        console.error('Copy error:', err);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
 module.exports = router;
+

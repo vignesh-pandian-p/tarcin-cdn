@@ -17,6 +17,7 @@ const http = require('http');
 const { Server } = require('socket.io');
 const { escapeHtml, spreadsheetFileToHtmlSections } = require('./src/utils/spreadsheetHtml');
 const { getCachedBinary, setCachedBinary, getCached, setCached } = require('./src/utils/redisCache');
+const { trackAssetViewAfterSuccessfulResponse } = require('./src/utils/analyticsTracker');
 
 // 3. Import your existing route handlers
 const authRoutes = require('./src/routes/auth');
@@ -61,6 +62,12 @@ nextApp.prepare().then(async () => {
         origin: CLIENT_ORIGINS,
         credentials: true,
     }));
+    // Required for DuckDB-WASM SharedArrayBuffer support
+    app.use((req, res, next) => {
+        res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+        res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
+        next();
+    });
     app.use(express.json({ limit: '100mb' }));
     app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
@@ -357,7 +364,7 @@ nextApp.prepare().then(async () => {
     });
 
     // Helper: stream a file from GridFS directly to response
-    async function streamFromGridFS(req, res, filename, mimeType, userId) {
+    async function streamFromGridFS(req, res, filename, mimeType, userId, options = {}) {
         const mongoose = require('mongoose');
         const ext = path.extname(filename).toLowerCase();
         
@@ -401,6 +408,12 @@ nextApp.prepare().then(async () => {
 
             if (req.headers['if-none-match'] === etag) {
                 res.setHeader('X-Cache-Asset', 'HIT-304');
+                if (options.trackView) trackAssetViewAfterSuccessfulResponse(res, {
+                    app: req.app,
+                    userId,
+                    filename,
+                    eventId: options.eventId,
+                });
                 return res.status(304).end();
             }
         }
@@ -412,6 +425,12 @@ nextApp.prepare().then(async () => {
             if (cachedBinary) {
                 res.setHeader('Content-Length', cachedBinary.length);
                 res.setHeader('X-Cache-Asset', 'HIT');
+                if (options.trackView) trackAssetViewAfterSuccessfulResponse(res, {
+                    app: req.app,
+                    userId,
+                    filename,
+                    eventId: options.eventId,
+                });
                 return res.end(cachedBinary);
             }
         }
@@ -427,12 +446,24 @@ nextApp.prepare().then(async () => {
 
             if (req.headers['if-none-match'] === etag) {
                 res.setHeader('X-Cache-Asset', 'HIT-304');
+                if (options.trackView) trackAssetViewAfterSuccessfulResponse(res, {
+                    app: req.app,
+                    userId,
+                    filename,
+                    eventId: options.eventId,
+                });
                 return res.status(304).end();
             }
         }
         
         res.setHeader('Content-Length', file.length);
         res.setHeader('X-Cache-Asset', 'MISS');
+        if (options.trackView) trackAssetViewAfterSuccessfulResponse(res, {
+            app: req.app,
+            userId,
+            filename,
+            eventId: options.eventId,
+        });
         
         const stream = bucket.openDownloadStreamByName(filename);
         if (cacheKeyData) {
@@ -450,51 +481,25 @@ nextApp.prepare().then(async () => {
     app.get('/cdn/:userId/:filename', async (req, res) => {
         const { userId, filename } = req.params;
 
-        // --- 📊 UNIFIED VIEW TRACKING LOGIC ---
-        // A "view" is ANY external access (direct visit, API, embedded on another site).
-        // It is NOT a view if:
-        // 1. It's fetched by the internal dashboard preview (same-origin / referer matching)
-        // 2. It's a subsequent chunk of a media stream (Range request > 0)
-        // 3. It's an explicit raw data fetch triggered by our own HTML wrapper (?raw=true)
+        // View tracking is attached to successful streamed responses only.
+        // Thumbnails, internal raw helper fetches, and later media range chunks are excluded.
         
         const fetchSite = req.headers['sec-fetch-site'] || '';
-        const fetchDest = req.headers['sec-fetch-dest'] || '';
         const range = req.headers['range'] || '';
         const host = req.get('host') || '';
         const referer = req.headers.referer || '';
-        
-        const isInternalDashboard = fetchSite === 'same-origin' || referer.includes(host);
+        const isInternalPlatform = fetchSite === 'same-origin' || (!!host && referer.includes(host));
         const isFirstChunk = !range || range.startsWith('bytes=0-');
-        
         const isThumbnail = !!req.query.inline;
-        const isRawFromWrapper = !!req.query.raw && isInternalDashboard;
-        const isFromViewPage = referer.includes('/view/');
-        
-        // Track if:
-        // 1. Not a thumbnail request
-        // 2. Not the inner raw request of our own HTML wrapper
-        // 3. Not from the /view/ page (which increments views via its own API call)
-        // 4. Is the first chunk (to avoid tracking every seek in media players)
-        const isGenuineView = !isThumbnail && !isRawFromWrapper && !isFromViewPage && isFirstChunk;
-        
-        console.log(`[View Tracking] filename=${filename} | fetchDest=${fetchDest} | isThumbnail=${isThumbnail} | isRawFromWrapper=${isRawFromWrapper} | isFromViewPage=${isFromViewPage} | isFirstChunk=${isFirstChunk} => TRACK=${isGenuineView}`);
-        
-        if (isGenuineView) {
-            Asset.findOneAndUpdate({ userId, filename }, { $inc: { views: 1 } }, { new: true })
-                .then(asset => {
-                    if (asset) {
-                        console.log(`[View Tracking] SUCCESS incremented views for ${filename} to ${asset.views}`);
-                        const room = asset.workspaceId ? asset.workspaceId.toString() : asset.userId.toString();
-                        req.app.get('io')?.to(room).emit('ASSET_VIEWED', { _id: asset._id, views: asset.views });
-                    } else {
-                        console.log(`[View Tracking] FAILED to find asset in DB for userId=${userId} filename=${filename}`);
-                    }
-                }).catch(err => console.error(`[View Tracking] DB Error:`, err));
-        }
-        // ----------------------------------------
+        const explicitView = req.query.view === '1';
+        const isInternalRawWithoutView = !!req.query.raw && isInternalPlatform && !explicitView;
+        const shouldTrackCdnView = req.method === 'GET' && !isThumbnail && !isInternalRawWithoutView && isFirstChunk;
+        const cdnViewOptions = shouldTrackCdnView
+            ? { trackView: true, eventId: explicitView ? String(req.query.ve || '') : undefined }
+            : {};
 
-        // Raw stream request (?raw=true) — skip everything, just stream bytes
-        if (req.query.raw) return streamFromGridFS(req, res, filename, null, userId);
+        // Raw stream request (?raw=true): stream bytes and track only if explicitly render-marked.
+        if (req.query.raw) return streamFromGridFS(req, res, filename, null, userId, cdnViewOptions);
 
         const accept = req.headers['accept'] || '';
         const dest = req.headers['sec-fetch-dest'] || '';
@@ -522,7 +527,8 @@ nextApp.prepare().then(async () => {
                 if (asset && asset.originalName) displayName = asset.originalName;
             } catch (err) {}
 
-            const rawUrl = `${req.protocol}://${req.get('host')}/cdn/${userId}/${filename}?raw=true`;
+            const viewEventId = `${userId}:${filename}:${Date.now()}:${Math.random().toString(36).slice(2)}`;
+            const rawUrl = `${req.protocol}://${req.get('host')}/cdn/${userId}/${filename}?raw=true&view=1&ve=${encodeURIComponent(viewEventId)}`;
             const downloadUrl = `/api/download/${userId}/${filename}`;
             let mediaHtml = '';
             if (ext === 'pdf') {
@@ -552,9 +558,9 @@ nextApp.prepare().then(async () => {
         const isMediaExt = ['png','jpg','jpeg','gif','webp','svg','avif','ico','mp4','webm','mp3','wav','ogg','css','js','woff','woff2','ttf','eot'].includes(ext);
         const isBinaryExt = BINARY_EXTS.has(ext);
 
-        // All remaining cases: stream directly from GridFS (no view tracking)
+        // All remaining cases: stream directly from GridFS and track successful real views.
         if (isBinaryExt || isNativeMedia || dest === 'iframe' || isMediaExt || isMediaDest) {
-            return streamFromGridFS(req, res, filename, null, userId);
+            return streamFromGridFS(req, res, filename, null, userId, cdnViewOptions);
         }
 
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
@@ -636,7 +642,6 @@ nextApp.prepare().then(async () => {
     // If the request didn't match ANY of the Express routes above, 
     // it MUST be a frontend UI request. Pass it to Next.js.
     app.get('/favicon.ico', (req, res) => {
-        console.log('[Favicon] Serving favicon.png');
         res.setHeader('Content-Type', 'image/png');
         res.setHeader('Cache-Control', 'public, max-age=86400');
         return res.sendFile(path.join(__dirname, 'public', 'favicon.png'));

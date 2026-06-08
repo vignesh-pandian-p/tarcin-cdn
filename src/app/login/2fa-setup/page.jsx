@@ -31,7 +31,7 @@ export default function TwoFactorSetup() {
     fetchSetupData()
   }, [tempToken])
 
-  const fetchSetupData = async () => {
+  async function fetchSetupData() {
     setLoading(true)
     try {
       const { data } = await api.post('/auth/2fa/setup', { tempToken })

@@ -4,6 +4,7 @@ import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import SearchIcon from '@mui/icons-material/Search';
 import AccessTimeIcon from '@mui/icons-material/AccessTime';
 import CloseIcon from '@mui/icons-material/Close';
+import HistoryIcon from '@mui/icons-material/History';
 import NotificationsIcon from '@mui/icons-material/Notifications';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import ShieldIcon from '@mui/icons-material/Shield';
@@ -50,12 +51,13 @@ import LinkIcon from '@mui/icons-material/Link';
 import CreateNewFolderIcon from '@mui/icons-material/CreateNewFolder';
 import ErrorIcon from '@mui/icons-material/Error';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
+import ContentCutIcon from '@mui/icons-material/ContentCut';
 import CloudIcon from '@mui/icons-material/Cloud';
 import DriveFolderUploadIcon from '@mui/icons-material/DriveFolderUpload';
 import AssessmentIcon from '@mui/icons-material/Assessment';
+import CategoryIcon from '@mui/icons-material/Category';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import LocalFireDepartmentIcon from '@mui/icons-material/LocalFireDepartment';
-import WorkspacePremiumIcon from '@mui/icons-material/WorkspacePremium';
 import EmojiEventsIcon from '@mui/icons-material/EmojiEvents';
 import LockIcon from '@mui/icons-material/Lock';
 import React, { useState, useEffect, useMemo, useRef, useCallback, Suspense } from 'react'
@@ -86,6 +88,9 @@ import { useUIStore } from '../../stores/useUIStore'
 import { useConfirmStore } from '../../stores/useConfirmStore'
 import { useTrashStore } from '../../stores/useTrashStore'
 import { useNotificationStore } from '../../stores/useNotificationStore'
+import { useClipboardStore } from '../../stores/useClipboardStore'
+import { useMarqueeSelection } from '../../hooks/useMarqueeSelection'
+import { useAnalyticsDB } from '../../hooks/useAnalyticsDB'
 import dynamic from 'next/dynamic'
 
 const NotificationModal = dynamic(() => import('../../components/NotificationModal'), { ssr: false })
@@ -100,12 +105,37 @@ import api from '../../api/axios'
 import { initiateSocketConnection, disconnectSocket, joinRoom, leaveRoom } from '../../api/socket'
 import { API_BASE_URL } from '../../config/env'
 
+const PDFViewer = dynamic(() => import('../../components/PDFViewer'), {
+  ssr: false,
+  loading: () => <div style={{ padding: '20px', color: '#64748b', textAlign: 'center' }}>Loading PDF Engine...</div>
+});
+
+import CircularProgress from '@mui/material/CircularProgress';
+
 const DEFAULT_ADVANCED_FILTERS = Object.freeze({
   type: 'Any',
   location: 'Anywhere',
   dateModified: 'Any time',
   contentQuery: '',
 })
+
+function addCdnViewParams(url, eventId, extra = {}) {
+  const [base, hash] = String(url || '').split('#')
+  const params = new URLSearchParams({ ...extra, view: '1', ve: eventId })
+  return `${base}${base.includes('?') ? '&' : '?'}${params.toString()}${hash ? `#${hash}` : ''}`
+}
+
+function normalizeAssetUrl(url) {
+  if (!url || typeof window === 'undefined') return url
+  if (/^https?:\/\//i.test(url)) return url
+  return `${window.location.origin}${url.startsWith('/') ? '' : '/'}${url}`
+}
+
+function getInlineAssetUrl(url) {
+  const normalized = normalizeAssetUrl(url)
+  if (!normalized) return normalized
+  return `${normalized}${normalized.includes('?') ? '&' : '?'}inline=1`
+}
 
 
 
@@ -174,6 +204,7 @@ function Pagination({ current, total, onChange }) {
         : <button key={p} onClick={() => onChange(p)} style={pgBtnStyle(p === current, false)}>{p}</button>
       )}
       <button onClick={() => onChange(Math.min(total, current + 1))} disabled={current === total} style={pgBtnStyle(false, current === total)}><ChevronRightIcon sx={{ fontSize: 14 }} /></button>
+
     </div>
   )
 }
@@ -207,6 +238,7 @@ function DropdownWrapper({ id, active, setActive, trigger, children, align = 'ri
           {children}
         </div>
       )}
+
     </div>
   )
 }
@@ -249,12 +281,122 @@ const DashboardView = () => {
   const searchParams = useSearchParams()
 
   const authStore = useAuthStore(useShallow(state => ({ user: state.user, isAdmin: state.isAdmin, logout: state.logout, fetchMe: state.fetchMe, isLoggedIn: state.isLoggedIn, isInitializing: state.isInitializing, initializeAuth: state.initializeAuth })))
-  const explorerStore = useExplorerStore(useShallow(state => ({ folders: state.folders, images: state.images, breadcrumb: state.breadcrumb, currentFolderId: state.currentFolderId, loading: state.loading, navigateTo: state.navigateTo, uploadImage: state.uploadImage, fetchContents: state.fetchContents, createFolder: state.createFolder, renameFolder: state.renameFolder, deleteFolder: state.deleteFolder, renameImage: state.renameImage, moveImage: state.moveImage, deleteImage: state.deleteImage, fetchAllFolders: state.fetchAllFolders, resolvePath: state.resolvePath, handleSocketEvent: state.handleSocketEvent, allFolders: state.allFolders })))
+  const explorerStore = useExplorerStore(useShallow(state => ({ folders: state.folders, images: state.images, breadcrumb: state.breadcrumb, currentFolderId: state.currentFolderId, loading: state.loading, navigateTo: state.navigateTo, uploadImage: state.uploadImage, fetchContents: state.fetchContents, createFolder: state.createFolder, renameFolder: state.renameFolder, deleteFolder: state.deleteFolder, renameImage: state.renameImage, moveImage: state.moveImage, deleteImage: state.deleteImage, fetchAllFolders: state.fetchAllFolders, resolvePath: state.resolvePath, handleSocketEvent: state.handleSocketEvent, allFolders: state.allFolders, selectedIds: state.selectedIds, setSelectedIds: state.setSelectedIds, clearSelectedIds: state.clearSelectedIds, toggleSelectedId: state.toggleSelectedId })))
   const workspaceStore = useWorkspaceStore(useShallow(state => ({ workspaces: state.workspaces, currentWorkspace: state.currentWorkspace, setCurrentWorkspace: state.setCurrentWorkspace, fetchWorkspaces: state.fetchWorkspaces, handleSocketEvent: state.handleSocketEvent })))
   const ask = useConfirmStore(state => state.ask)
   const trashStore = useTrashStore(useShallow(state => ({ trashedFolders: state.trashedFolders, trashedImages: state.trashedImages, loading: state.loading, fetchTrash: state.fetchTrash, emptyTrash: state.emptyTrash, restoreItem: state.restoreItem, permanentDelete: state.permanentDelete, bulkRestoreItems: state.bulkRestoreItems, bulkPermanentDelete: state.bulkPermanentDelete })))
   const notificationStore = useNotificationStore(useShallow(state => ({ notifications: state.notifications, fetchNotifications: state.fetchNotifications, addNotification: state.addNotification })))
+  const clipboardStore = useClipboardStore(useShallow(state => ({ clipboard: state.clipboard, setClipboard: state.setClipboard, clearClipboard: state.clearClipboard })))
+  const mainContentRef = useRef(null);
+  const { selectionBox, isDragging: isMarqueeDragging, handleMouseDown } = useMarqueeSelection(mainContentRef);
   const [showNotifications, setShowNotifications] = useState(false)
+  const [contextMenu, setContextMenu] = useState(null) // { x, y, type: 'asset'|'empty', target: assetObj }
+
+  useEffect(() => {
+    const closeMenu = () => setContextMenu(null)
+    window.addEventListener('click', closeMenu)
+    return () => {
+      window.removeEventListener('click', closeMenu)
+    }
+  }, [])
+
+  const handlePaste = async () => {
+    if (!clipboardStore.clipboard || !['copy', 'cut'].includes(clipboardStore.clipboard.action)) return
+    const destWorkspace = workspaceStore.currentWorkspace || null
+    const destFolder = explorerStore.currentFolderId || null
+    const items = clipboardStore.clipboard.items || [];
+    
+    // Check if we are pasting into the EXACT SAME folder and workspace. 
+    // It's allowed for individual assets in backend if handled properly, but our backend duplicate check currently prevents it 
+    // if src == dest. We'll bypass the frontend block for batch since it might have mixed sources.
+
+    if (items.length === 0) return;
+
+    try {
+      if (clipboardStore.clipboard.action === 'cut') {
+        const pastePromise = Promise.all(
+          items.map(item => api.patch(`/images/${item._id}/move`, { folderId: destFolder }))
+        )
+
+        toast.promise(pastePromise, {
+          loading: items.length > 1 ? `Moving ${items.length} items...` : 'Moving item...',
+          success: items.length > 1 ? `Moved ${items.length} items successfully` : 'Moved successfully',
+          error: (err) => err.response?.data?.message || 'Failed to move'
+        })
+
+        await pastePromise
+        await explorerStore.fetchContents()
+        clipboardStore.clearClipboard()
+        explorerStore.clearSelectedIds()
+        return
+      }
+
+      const pastePromise = api.post(`/images/copy-batch`, {
+        assetIds: items.map(item => item._id),
+        folderId: destFolder,
+        workspaceId: destWorkspace
+      });
+      
+      toast.promise(pastePromise, {
+        loading: items.length > 1 ? `Pasting ${items.length} items...` : 'Pasting item...',
+        success: items.length > 1 ? `Pasted ${items.length} items successfully` : 'Pasted successfully',
+        error: (err) => err.response?.data?.message || 'Failed to paste'
+      });
+
+      const res = await pastePromise;
+      // Inject all newly copied assets
+      if (res.data.images && Array.isArray(res.data.images)) {
+        res.data.images.forEach(img => {
+          explorerStore.handleSocketEvent('ASSET_CREATED', img);
+        });
+      }
+      authStore.fetchMe(); // refresh quota
+      clipboardStore.clearClipboard();
+      explorerStore.clearSelectedIds();
+    } catch (err) {
+      // Error handled by toast.promise
+    }
+  }
+
+  const getContextAssetItems = (target) => {
+    const allItems = [...explorerStore.images, ...explorerStore.folders]
+    const selectedItems = explorerStore.selectedIds.length > 1
+      ? explorerStore.selectedIds.map(id => allItems.find(i => i._id === id)).filter(Boolean)
+      : [target]
+
+    return selectedItems.filter(item => item?.mimeType)
+  }
+
+  const deleteContextAssets = async (items) => {
+    if (!items.length) return
+    const isMulti = items.length > 1
+    const topFiles = analyticsData.filter(img => img.views > 0).slice(0, 10)
+    const isTop10 = items.some(item => topFiles.some(img => img._id === item._id))
+    const ok = await ask({
+      title: isMulti ? 'Delete Files?' : 'Delete Asset?',
+      message: isTop10
+        ? (isMulti ? `One or more selected files are among your most used assets. Move ${items.length} files to trash?` : `WARNING: This is one of your most used assets! Move "${items[0].originalName}" to trash?`)
+        : (isMulti ? `Move ${items.length} files to trash?` : `Move "${items[0].originalName}" to trash?`),
+      confirmText: 'Delete',
+      isDanger: true,
+    })
+    if (!ok) return
+
+    try {
+      await Promise.all(items.map(item => explorerStore.deleteImage(item._id)))
+      setFavourites(p => {
+        const ids = new Set(items.map(item => item._id))
+        const next = p.filter(f => !ids.has(f._id))
+        const userId = authStore.user?.userId || authStore.user?._id
+        if (userId) localStorage.setItem(`tcdn_favourites_${userId}`, JSON.stringify(next))
+        return next
+      })
+      explorerStore.clearSelectedIds()
+      toast.success(isMulti ? 'Deleted selected files' : 'Deleted')
+    } catch {
+      toast.error('Delete failed')
+    }
+  }
 
   // ── Auth Initialization Guard ─────────────────────────────────────────────
   // Step 1: On first client mount, read localStorage and flip isInitializing → false.
@@ -301,12 +443,28 @@ const DashboardView = () => {
       if (stored) setDismissedRequests(JSON.parse(stored));
     } catch (e) {}
   }, [])
-  const analyticsTab = 'all';
+  const [analyticsTab, setAnalyticsTab] = useState('all');
   const [analyticsSearch, setAnalyticsSearch] = useState('')
+  const [analyticsSearchResults, setAnalyticsSearchResults] = useState(null)
   const [recentSearch, setRecentSearch] = useState('')
   const [analyticsData, setAnalyticsData] = useState([])
+  const { ready: dbReady, initialising: dbInitialising, topFiles, allFiles: dbAllFiles, typeBreakdown, insights, searchFiles: dbSearchFiles } = useAnalyticsDB(analyticsData);
   const [favourites, setFavourites] = useState([])
   const [searchQuery, setSearchQuery] = useState('')
+  const saveSearchToHistory = (query) => {
+    if (!query || !query.trim()) return;
+    const trimmed = query.trim();
+    setSearchHistory(prev => {
+      const updated = [trimmed, ...prev.filter(q => q !== trimmed)].slice(0, 5);
+      localStorage.setItem('tcdn_search_history', JSON.stringify(updated));
+      return updated;
+    });
+  };
+  const clearSearchHistory = () => {
+    localStorage.removeItem('tcdn_search_history');
+    setSearchHistory([]);
+    setIsSearchFocused(false);
+  };
   const [favSearch, setFavSearch] = useState('');
   const [trashSearch, setTrashSearch] = useState('');
   const [workspaceSearch, setWorkspaceSearch] = useState('');
@@ -831,12 +989,12 @@ const DashboardView = () => {
   const copyUrl = (asset) => {
     const isConvertible = ['application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.ms-excel','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','text/csv','application/vnd.ms-powerpoint','application/vnd.openxmlformats-officedocument.presentationml.presentation','application/zip','application/x-zip-compressed'].includes(asset?.mimeType)
     
-    let link = asset?.cdnUrl
+    let link = normalizeAssetUrl(asset?.cdnUrl)
     if (isConvertible) link = `${window.location.origin}/view/${asset._id}`
     
     navigator.clipboard.writeText(link).then(() => { setCopiedId(asset._id); toast.success('URL Copied!'); setTimeout(() => setCopiedId(null), 2500) })
   }
-  const getDownloadUrl = (asset) => asset?.cdnUrl?.replace('/cdn/', '/api/download/') || asset?.cdnUrl
+  const getDownloadUrl = (asset) => normalizeAssetUrl(asset?.cdnUrl)?.replace('/cdn/', '/api/download/') || asset?.cdnUrl
 
   const fetchStorageRequests = async () => {
     try {
@@ -895,6 +1053,11 @@ const DashboardView = () => {
   const openAsset = async (asset) => {
     // Track access silently
     api.post(`/images/${asset._id}/access`).catch(()=>null);
+    const viewEventId = `${asset._id}-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    const cdnViewUrl = (url, extra) => addCdnViewParams(normalizeAssetUrl(url), viewEventId, extra)
+    const trackConvertedPreview = () => {
+      api.post(`/images/track-view/${asset._id}`, { eventId: viewEventId }).catch(() => null)
+    }
 
     const ext = asset.originalName?.split('.').pop()?.toLowerCase() || ''
     const codeExts = new Set(['py','js','ts','jsx','tsx','java','c','cpp','cs','go','rb','php','swift','kt','rs','r','m','h','hpp','lua','pl','scala','sql','sh','bash','zsh','fish','ps1','bat','cmd','yml','yaml','toml','ini','cfg','env','dockerfile','makefile','gradle','cmake','tf','hcl','dart','vue','svelte','html','css','scss','sass','less','xml','json','md','mdx','graphql','proto','asm','s','vb','f90','jl'])
@@ -910,7 +1073,7 @@ const DashboardView = () => {
     if (asset.type === 'code' || codeExts.has(ext)) {
       setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'code', title: asset.originalName, content: 'Loading...', downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext }, loading: true }))
       try {
-        const res = await fetch(asset.cdnUrl + '?raw=true')
+        const res = await fetch(cdnViewUrl(asset.cdnUrl, { raw: 'true' }))
         const text = await res.text()
         setModal(p => ({ ...p, viewer: { ...p.viewer, content: text }, loading: false }))
       } catch {
@@ -918,13 +1081,13 @@ const DashboardView = () => {
       }
       return
     }
-    if (asset.type === 'image') return setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'image', url: asset.cdnUrl, title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
-    if (asset.type === 'video') return setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'video', url: asset.cdnUrl, title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
-    if (asset.type === 'audio') return setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'audio', url: asset.cdnUrl, title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
-    if (asset.mimeType === 'application/pdf') return setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'pdf', url: asset.cdnUrl + '?raw=true', title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
+    if (asset.type === 'image') return setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'image', url: cdnViewUrl(asset.cdnUrl), title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
+    if (asset.type === 'video') return setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'video', url: cdnViewUrl(asset.cdnUrl), title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
+    if (asset.type === 'audio') return setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'audio', url: cdnViewUrl(asset.cdnUrl), title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
+    if (asset.mimeType === 'application/pdf') return setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'pdf', url: cdnViewUrl(asset.cdnUrl, { raw: 'true' }), title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
     if (asset.type === 'document' && textTypes.includes(asset.mimeType)) {
       setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'text', title: asset.originalName, content: 'Loading...', downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext }, loading: true }))
-      try { const res = await fetch(asset.cdnUrl); const text = await res.text(); setModal(p => ({ ...p, viewer: { ...p.viewer, content: text }, loading: false })) }
+      try { const res = await fetch(cdnViewUrl(asset.cdnUrl)); const text = await res.text(); setModal(p => ({ ...p, viewer: { ...p.viewer, content: text }, loading: false })) }
       catch { setModal(p => ({ ...p, viewer: { ...p.viewer, content: 'Error loading.' }, loading: false })) }
       return
     }
@@ -938,17 +1101,20 @@ const DashboardView = () => {
         const contentType = response.headers.get('content-type') || ''
         if (isZip) { 
             const zipData = await response.json(); 
-            setModal(p => (p.viewer.isOpen && p.viewer.assetId === asset._id) ? { ...p, viewer: { ...p.viewer, type: 'zip', zipData } } : p) 
+            setModal(p => (p.viewer.isOpen && p.viewer.assetId === asset._id) ? { ...p, viewer: { ...p.viewer, type: 'zip', zipData } } : p)
+            trackConvertedPreview()
         }
         else if (contentType.includes('application/pdf')) { 
             const blob = await response.blob(); 
             const blobUrl = URL.createObjectURL(blob); 
-            setModal(p => (p.viewer.isOpen && p.viewer.assetId === asset._id) ? { ...p, viewer: { ...p.viewer, type: 'pdf', url: blobUrl } } : p) 
+            setModal(p => (p.viewer.isOpen && p.viewer.assetId === asset._id) ? { ...p, viewer: { ...p.viewer, type: 'pdf', url: blobUrl } } : p)
+            trackConvertedPreview()
         }
         else if (contentType.includes('text/html')) { 
             let htmlContent = await response.text(); 
             htmlContent = htmlContent.replace('</head>', '<style>.modal-head{display:none!important} .modal{max-width:none!important;border-radius:0!important;border:none!important;box-shadow:none!important;height:100vh!important;margin:0!important} body{padding:0!important;margin:0!important;background:transparent!important}</style></head>'); 
-            setModal(p => (p.viewer.isOpen && p.viewer.assetId === asset._id) ? { ...p, viewer: { ...p.viewer, type: 'html-doc', content: htmlContent } } : p) 
+            setModal(p => (p.viewer.isOpen && p.viewer.assetId === asset._id) ? { ...p, viewer: { ...p.viewer, type: 'html-doc', content: htmlContent } } : p)
+            trackConvertedPreview()
         }
         else throw new Error('Unexpected response')
       } catch { 
@@ -956,7 +1122,7 @@ const DashboardView = () => {
       }
       return
     }
-    window.open(asset.cdnUrl, '_blank')
+    window.open(normalizeAssetUrl(asset.cdnUrl), '_blank')
   }
 
   const openInNewTab = (asset) => {
@@ -964,7 +1130,7 @@ const DashboardView = () => {
     const isNativeMedia = ['png','jpg','jpeg','gif','webp','svg','avif','ico','mp4','webm','mp3','wav','ogg','pdf'].includes(ext)
     
     if (isNativeMedia) {
-      window.open(asset.cdnUrl, '_blank')
+      window.open(normalizeAssetUrl(asset.cdnUrl), '_blank')
     } else {
       window.open(`/view/${asset._id}`, '_blank')
     }
@@ -1080,15 +1246,25 @@ const DashboardView = () => {
     return () => clearTimeout(timer)
   }, [searchQuery, advancedFilters, favourites, isExplorerView])
 
+  // Load analytics data eagerly so stats are always available (top-10 checks, badges, etc.)
   useEffect(() => {
-    if (showAnalytics) {
-      api.get('/images/all', {
-        params: currentWorkspace ? { workspaceId: currentWorkspace._id } : {}
-      })
-        .then(res => setAnalyticsData(res.data.images || []))
-        .catch(err => console.error('Failed to load analytics', err))
-    }
-  }, [showAnalytics, currentWorkspace?._id])
+    api.get('/images/all', {
+      params: currentWorkspace ? { workspaceId: currentWorkspace._id } : {}
+    })
+      .then(res => setAnalyticsData(res.data.images || []))
+      .catch(err => console.error('Failed to load analytics', err))
+  }, [currentWorkspace?._id])
+
+  // Debounced DuckDB search
+  useEffect(() => {
+    if (!dbReady) return
+    if (!analyticsSearch.trim()) { setAnalyticsSearchResults(null); return }
+    const timer = setTimeout(async () => {
+      const results = await dbSearchFiles(analyticsSearch)
+      setAnalyticsSearchResults(results)
+    }, 250)
+    return () => clearTimeout(timer)
+  }, [analyticsSearch, dbReady, dbSearchFiles])
 
   useEffect(() => {
     const token = localStorage.getItem('cdn_token')
@@ -1195,6 +1371,12 @@ const DashboardView = () => {
               value={showSharedWorkspaces ? workspaceSearch : showTrash ? trashSearch : showFavourites ? favSearch : showAnalytics ? analyticsSearch : showRecent ? recentSearch : searchQuery}
               onFocus={() => setIsSearchFocused(true)}
               onBlur={() => setTimeout(() => setIsSearchFocused(false), 200)}
+              onKeyDown={e => {
+                if (e.key === 'Enter') {
+                  const val = showSharedWorkspaces ? workspaceSearch : showTrash ? trashSearch : showFavourites ? favSearch : showAnalytics ? analyticsSearch : showRecent ? recentSearch : searchQuery;
+                  saveSearchToHistory(val);
+                }
+              }}
               onChange={e => { 
                   if (showSharedWorkspaces) setWorkspaceSearch(e.target.value);
                   else if (showTrash) setTrashSearch(e.target.value);
@@ -1217,14 +1399,49 @@ const DashboardView = () => {
 	                <CloseIcon sx={{ fontSize: 16 }} />
 	              </button>
 	            )}
-	            {showAdvancedSearchTrigger && (
+	
+            {isSearchFocused && searchHistory.length > 0 && (
+              <div style={{ position: 'absolute', top: 'calc(100% + 6px)', left: 0, right: 0, background: '#fff', borderRadius: '12px', boxShadow: '0 8px 32px rgba(15,23,42,0.12)', border: '1px solid #e2e8f0', zIndex: 1000, overflow: 'hidden' }}>
+                <div style={{ padding: '8px 12px', fontSize: '11px', fontWeight: 600, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.5px', background: '#f8faff', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+                  <span>Recent Searches</span>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      clearSearchHistory();
+                    }}
+                    style={{ border: 'none', background: 'transparent', color: '#2563eb', fontSize: '11px', fontWeight: 800, cursor: 'pointer', padding: 0, textTransform: 'none', letterSpacing: 0 }}
+                  >
+                    Clear
+                  </button>
+                </div>
+                {searchHistory.map((hist, i) => (
+                  <div key={i} onMouseDown={(e) => {
+                    e.preventDefault();
+                    if (showSharedWorkspaces) setWorkspaceSearch(hist);
+                    else if (showTrash) setTrashSearch(hist);
+                    else if (showFavourites) setFavSearch(hist);
+                    else if (showAnalytics) setAnalyticsSearch(hist);
+                    else if (showRecent) setRecentSearch(hist);
+                    else { setSearchQuery(hist); setFilePage(1); setFolderPage(1); }
+                    saveSearchToHistory(hist);
+                    setIsSearchFocused(false);
+                  }} style={{ padding: '10px 14px', display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', fontSize: '13.5px', color: '#334155', borderBottom: i < searchHistory.length - 1 ? '1px solid #f1f5f9' : 'none' }} onMouseEnter={e => { e.currentTarget.style.background = '#f0f5ff'; e.currentTarget.style.color = '#2563eb' }} onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = '#334155' }}>
+                    <HistoryIcon sx={{ fontSize: 15, color: '#94a3b8' }} />
+                    {hist}
+                  </div>
+                ))}
+              </div>
+            )}
+            {showAdvancedSearchTrigger && (
 	              <button
 	                type="button"
 	                className={`tcdn-search-action${hasAdvancedSearch ? ' active' : ''}`}
 	                onClick={() => setIsAdvancedSearchOpen(true)}
 	                title="Advanced search"
 	              >
-	                <TuneIcon sx={{ fontSize: 15 }} />
+	                <svg xmlns="http://www.w3.org/2000/svg" height="16px" viewBox="0 -960 960 960" width="16px" fill="currentColor"><path d="M200-160v-280h-80v-80h240v80h-80v280h-80Zm0-440v-200h80v200h-80Zm160 0v-80h80v-120h80v120h80v80H360Zm80 440v-360h80v360h-80Zm240 0v-120h-80v-80h240v80h-80v120h-80Zm0-280v-360h80v360h-80Z"/></svg>
 	                <span>Advanced</span>
 	              </button>
 	            )}
@@ -1260,7 +1477,7 @@ const DashboardView = () => {
                   <div className="tcdn-profile-dropdown" onClick={e => e.stopPropagation()}>
                     {authStore.isAdmin && (
                       <button className="tcdn-profile-dd-item" onClick={() => { setShowProfileDD(false); router.push('/admin') }}>
-                        <ShieldIcon sx={{ fontSize: 14, color: '#5c9eff' }} /> Admin Panel
+                        <svg xmlns="http://www.w3.org/2000/svg" height="14px" viewBox="0 -960 960 960" width="14px" fill="#5c9eff"><path d="M722.5-297.5Q740-315 740-340t-17.5-42.5Q705-400 680-400t-42.5 17.5Q620-365 620-340t17.5 42.5Q655-280 680-280t42.5-17.5ZM680-160q31 0 57-14.5t42-38.5q-22-13-47-20t-52-7q-27 0-52 7t-47 20q16 24 42 38.5t57 14.5ZM480-80q-139-35-229.5-159.5T160-516v-244l320-120 320 120v227q-19-8-39-14.5t-41-9.5v-147l-240-90-240 90v188q0 47 12.5 94t35 89.5Q310-290 342-254t71 60q11 32 29 61t41 52q-1 0-1.5.5t-1.5.5Zm200 0q-83 0-141.5-58.5T480-280q0-83 58.5-141.5T680-480q83 0 141.5 58.5T880-280q0 83-58.5 141.5T680-80ZM480-494Z"/></svg> Admin Panel
                       </button>
                     )}
                     <button className="tcdn-profile-dd-item" onClick={() => { setShowProfileDD(false); openApiTokens() }}>
@@ -1287,7 +1504,7 @@ const DashboardView = () => {
 
             <button className={`tcdn-sidebar-item ${!currentWorkspace && !showRecent && !showFavourites && !showTrash && !showSharedWorkspaces && !showAnalytics && !showStorageRequests ? 'active' : ''}`} onClick={handleSelectPersonal}>
               <div className="tcdn-sidebar-item-icon">
-                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/></svg>
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/></svg>
               </div>
               <span className="tcdn-sidebar-item-label">Personal Drive</span>
             </button>
@@ -1326,7 +1543,7 @@ const DashboardView = () => {
             </button>
             
             <button className={`tcdn-sidebar-item ${showStorageRequests ? 'active' : ''}`} onClick={() => { setShowStorageRequests(true); setShowTrash(false); setShowFavourites(false); setShowSharedWorkspaces(false); setShowAnalytics(false); setShowRecent(false); fetchStorageRequests() }}>
-              <div className="tcdn-sidebar-item-icon"><CloudAlertIcon sx={{ fontSize: 20 }} /></div>
+              <div className="tcdn-sidebar-item-icon"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 -960 960 960" fill="currentColor"><path d="M260-160q-91 0-155.5-63T40-377q0-78 47-139t123-78q25-92 100-149t170-57q117 0 198.5 81.5T760-520q69 8 114.5 59.5T920-340q0 75-52.5 127.5T740-160H260Zm0-80h480q42 0 71-29t29-71q0-42-29-71t-71-29h-60v-80q0-83-58.5-141.5T480-720q-83 0-141.5 58.5T280-520h-20q-58 0-99 41t-41 99q0 58 41 99t99 41Zm220-240Zm28.5 148.5Q520-343 520-360t-11.5-28.5Q497-400 480-400t-28.5 11.5Q440-377 440-360t11.5 28.5Q463-320 480-320t28.5-11.5ZM440-460h80v-180h-80v180Z"/></svg></div>
               <span className="tcdn-sidebar-item-label">Storage Requests</span>
             </button>
 
@@ -1353,7 +1570,7 @@ const DashboardView = () => {
                 
                   {authStore.user?.role !== 'admin' && (
                     <button onClick={openStorageRequestModal} className="tcdn-btn-api" style={{ width: '100%', marginTop: '16px', justifyContent: 'center' }}>
-                      <CloudLockIcon sx={{ fontSize: 16 }} /> Get more storage
+                      <svg xmlns="http://www.w3.org/2000/svg" height="16px" viewBox="0 -960 960 960" width="16px" fill="currentColor"><path d="M480-380Zm80 220H260q-91 0-155.5-63T40-377q0-78 47-139t123-78q25-92 100-149t170-57q106 0 184.5 68.5T757-560q-21 0-40.5 4.5T679-543q-8-75-65-126t-134-51q-83 0-141.5 58.5T280-520h-20q-58 0-99 41t-41 99q0 58 41 99t99 41h300v80Zm120 0q-17 0-28.5-11.5T640-200v-120q0-17 11.5-28.5T680-360v-40q0-33 23.5-56.5T760-480q33 0 56.5 23.5T840-400v40q17 0 28.5 11.5T880-320v120q0 17-11.5 28.5T840-160H680Zm40-200h80v-40q0-17-11.5-28.5T760-440q-17 0-28.5 11.5T720-400v40Z"/></svg> Get more storage
                     </button>
                   )}
 
@@ -1379,7 +1596,7 @@ const DashboardView = () => {
                 ) : showRecent ? (
                   <span style={{ cursor: 'default', color: '#1e293b', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px' }}><AccessTimeIcon sx={{ fontSize: 16 }} /> Recent</span>
                 ) : showStorageRequests ? (
-                  <span style={{ cursor: 'default', color: '#1e293b', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px' }}><CloudAlertIcon sx={{ fontSize: 16 }} /> Storage Requests</span>
+                  <span style={{ cursor: 'default', color: '#1e293b', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px' }}><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 -960 960 960" fill="currentColor"><path d="M260-160q-91 0-155.5-63T40-377q0-78 47-139t123-78q25-92 100-149t170-57q117 0 198.5 81.5T760-520q69 8 114.5 59.5T920-340q0 75-52.5 127.5T740-160H260Zm0-80h480q42 0 71-29t29-71q0-42-29-71t-71-29h-60v-80q0-83-58.5-141.5T480-720q-83 0-141.5 58.5T280-520h-20q-58 0-99 41t-41 99q0 58 41 99t99 41Zm220-240Zm28.5 148.5Q520-343 520-360t-11.5-28.5Q497-400 480-400t-28.5 11.5Q440-377 440-360t11.5 28.5Q463-320 480-320t28.5-11.5ZM440-460h80v-180h-80v180Z"/></svg> Storage Requests</span>
                 ) : (
                   <>
                     {!currentWorkspace ? (
@@ -1434,17 +1651,7 @@ const DashboardView = () => {
                     </button>
                   ) : (
                     <>
-                      {currentWorkspace && (
-                        <>
-                          <button
-                            suppressHydrationWarning
-                            className="tcdn-btn-sort"
-                            onClick={() => openWorkspaceSettingsModal('general')}
-                          >
-                            <SettingsIcon sx={{ fontSize: 15 }} /> Settings
-                          </button>
-                        </>
-                      )}
+
 
                       {/* + New dropdown */}
                       {!isViewer && (
@@ -1506,7 +1713,7 @@ const DashboardView = () => {
                     }
                   >
                     <div className="tcdn-dd-section-label">VIEW</div>
-                    {[['medium','Grid',<DashboardIcon sx={{ fontSize: 14 }} />],['list','List',<ViewListIcon sx={{ fontSize: 14 }} />],['details','Details',<TableViewIcon sx={{ fontSize: 14 }} />]].map(([val,label,icon]) => (
+                    {[['medium','Grid',<DashboardIcon key="m" sx={{ fontSize: 14 }} />],['list','List',<ViewListIcon key="l" sx={{ fontSize: 14 }} />],['details','Details',<TableViewIcon key="d" sx={{ fontSize: 14 }} />]].map(([val,label,icon]) => (
                       <button key={val} className={`tcdn-dd-item ${viewMode===val?'dd-active':''}`} onClick={() => setViewMode(val)}>
                         <div className="tcdn-dd-icon">{icon}</div> {label}
                         {viewMode===val && <CheckIcon sx={{ fontSize: 13,  marginLeft:'auto',color:'#2563eb'  }} />}
@@ -1514,7 +1721,7 @@ const DashboardView = () => {
                     ))}
                     <div className="tcdn-dd-divider"/>
                     <div className="tcdn-dd-section-label">THUMBNAIL SIZE</div>
-                    {[['small','Small',<DashboardIcon sx={{ fontSize: 12 }} />],['medium','Medium',<DashboardIcon sx={{ fontSize: 14 }} />],['large','Large',<DashboardIcon sx={{ fontSize: 16 }} />],['very-large','Very Large',<FullscreenIcon sx={{ fontSize: 14 }} />]].map(([val,label,icon]) => (
+                    {[['small','Small',<DashboardIcon key="sm" sx={{ fontSize: 12 }} />],['medium','Medium',<DashboardIcon key="md" sx={{ fontSize: 14 }} />],['large','Large',<DashboardIcon key="lg" sx={{ fontSize: 16 }} />],['very-large','Very Large',<FullscreenIcon key="xl" sx={{ fontSize: 14 }} />]].map(([val,label,icon]) => (
                       <button key={val} className={`tcdn-dd-item ${viewMode===val?'dd-active':''}`} onClick={() => setViewMode(val)}>
                         <div className="tcdn-dd-icon">{icon}</div> {label}
                         {viewMode===val && <CheckIcon sx={{ fontSize: 13,  marginLeft:'auto',color:'#2563eb'  }} />}
@@ -1522,13 +1729,25 @@ const DashboardView = () => {
                     ))}
                     <div className="tcdn-dd-divider"/>
                     <div className="tcdn-dd-section-label">SORT BY</div>
-                    {[['name','Name',<TitleIcon sx={{ fontSize: 14 }} />],['date','Date Modified',<CalendarTodayIcon sx={{ fontSize: 14 }} />],['size','Size',<StorageIcon sx={{ fontSize: 14 }} />],['type','Type',<LocalOfferIcon sx={{ fontSize: 14 }} />]].map(([val,label,icon]) => (
+                    {[['name','Name',<TitleIcon key="t" sx={{ fontSize: 14 }} />],['date','Date Modified',<CalendarTodayIcon key="c" sx={{ fontSize: 14 }} />],['size','Size',<StorageIcon key="s" sx={{ fontSize: 14 }} />],['type','Type',<LocalOfferIcon key="l" sx={{ fontSize: 14 }} />]].map(([val,label,icon]) => (
                       <button key={val} className={`tcdn-dd-item ${sortBy===val?'dd-active':''}`} onClick={() => setSortBy(val)}>
                         <div className="tcdn-dd-icon">{icon}</div> {label}
                         {sortBy===val && (sortDir==='asc' ? <ArrowUpwardIcon sx={{ fontSize: 12,  marginLeft:'auto',color:'#2563eb'  }} /> : <ArrowDownwardIcon sx={{ fontSize: 12,  marginLeft:'auto',color:'#2563eb'  }} />)}
                       </button>
                     ))}
                   </DropdownWrapper>
+
+                      {currentWorkspace && (
+                        <>
+                          <button
+                            suppressHydrationWarning
+                            className="tcdn-btn-sort"
+                            onClick={() => openWorkspaceSettingsModal('general')}
+                          >
+                            <SettingsIcon sx={{ fontSize: 15 }} /> Settings
+                          </button>
+                        </>
+                      )}
                     </>
                   )}
                 </div>
@@ -1558,7 +1777,7 @@ const DashboardView = () => {
             )}
 
             {/* Content area */}
-            <div className={`tcdn-content-area ${showExplorerLoadingMask ? 'is-transitioning' : ''}`} onScroll={() => { setActiveCtx(null); setActiveDropdown(null) }} onClick={() => { setActiveCtx(null); setActiveDropdown(null) }}>
+            <div ref={mainContentRef} onMouseDown={handleMouseDown} className={`tcdn-content-area ${showExplorerLoadingMask ? 'is-transitioning' : ''}`} onScroll={() => { setActiveCtx(null); setActiveDropdown(null); setContextMenu(null); }} onClick={() => { setActiveCtx(null); setActiveDropdown(null) }} onContextMenu={(e) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, type: 'empty', target: null }) }}>
               {showExplorerLoadingMask && <div className="tcdn-loading-mask" aria-hidden="true" />}
 
               {/* Shared Workspaces View */}
@@ -1634,13 +1853,13 @@ const DashboardView = () => {
                           {/* EXACT PERSONAL DRIVE CARD STRUCTURE */}
                           <div className="tcdn-files-grid" style={{ gridTemplateColumns: thumbnailCols[viewMode] || 'repeat(auto-fill, minmax(200px, 1fr))' }}>
                             {files.map((file, idx) => (
-                              <div key={file._id + '_' + idx} className="tcdn-file-card tcdn-recent-card">
+                              <div key={file._id + '_' + idx} className="tcdn-file-card tcdn-recent-card" onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setContextMenu({ x: e.clientX, y: e.clientY, type: "asset", target: file }) }}>
                                 <div className="tcdn-file-thumb" style={{ height:`${thumbH[viewMode] || 140}px` }} onDoubleClick={(e)=>{ e.stopPropagation(); openAsset(file)}}>
                                   {file.type === 'video' ? 
-                                    <video src={file.cdnUrl} muted onMouseOver={e=>e.target.play()} onMouseOut={e=>{e.target.pause();e.target.currentTime=0}}/> :
+                                    <video src={getInlineAssetUrl(file.cdnUrl)} muted onMouseOver={e=>e.target.play()} onMouseOut={e=>{e.target.pause();e.target.currentTime=0}}/> :
                                    (file.type === 'document' || file.type === 'audio' || file.type === 'binary' || file.type === 'code') ? 
                                     <div className="tcdn-doc-thumb"><FileIcon size={48} extension={file.originalName?.split('.').pop()} mimeType={file.mimeType} /></div> :
-                                   <img src={file.cdnUrl + '?inline=1'} alt={file.originalName} loading="lazy" />
+                                   <img src={getInlineAssetUrl(file.cdnUrl)} alt={file.originalName} loading="lazy" />
                                   }
                                   {file.type === 'video' && <div className="tcdn-video-badge"><MovieIcon sx={{ fontSize: 10 }} /></div>}
                                   <div className="tcdn-thumb-overlay" style={{ gap: '12px' }}>
@@ -1717,82 +1936,199 @@ const DashboardView = () => {
               )}
 
               {/* Analytics View */}
-              {showAnalytics && (
-                <div>
-                  <div className="tcdn-section-header" style={{ paddingTop: '4px', marginBottom: '20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div style={{ display: 'flex', gap: '12px' }}>
-                        <button 
-                            onClick={() => setAnalyticsTab('all')}
-                            style={{ padding: '8px 16px', border: analyticsTab === 'all' ? 'none' : '1px solid #e2e8f0', background: analyticsTab === 'all' ? '#2563eb' : '#fff', color: analyticsTab === 'all' ? '#fff' : '#1e293b', borderRadius: '8px', fontSize: '13px', fontWeight: 600, cursor: 'pointer', boxShadow: analyticsTab === 'all' ? '0 2px 6px rgba(37,99,235,0.2)' : 'none', transition: 'all 0.2s' }}
-                        >All Files</button>
-                        <button 
-                            onClick={() => setAnalyticsTab('top10')}
-                            style={{ padding: '8px 16px', border: analyticsTab === 'top10' ? 'none' : '1px solid #e2e8f0', background: analyticsTab === 'top10' ? '#2563eb' : '#fff', color: analyticsTab === 'top10' ? '#fff' : '#1e293b', borderRadius: '8px', fontSize: '13px', fontWeight: 600, cursor: 'pointer', boxShadow: analyticsTab === 'top10' ? '0 2px 6px rgba(37,99,235,0.2)' : 'none', transition: 'all 0.2s' }}
-                        >Top 10</button>
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                    {(analyticsTab === 'top10' ? analyticsData.filter(img => img.views > 0).slice(0, 10) : analyticsData).filter(img => !analyticsSearch || img.originalName?.toLowerCase().includes(analyticsSearch.toLowerCase())).map((image, idx) => {
-                        const maxViews = Math.max(1, ...analyticsData.map(d => d.views || 0));
-                        const percent = ((image.views || 0) / maxViews) * 100;
-                        const folderName = image.folderId?.name || null;
-                        const ext = image.originalName?.split('.').pop()?.toLowerCase() || '';
-                        
-                        let badge = null;
-                        if (analyticsTab === 'top10') {
-                            const badgeStyle = { color: '#fff', width: '20px', height: '20px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, marginLeft: '8px' };
-                            
-                            if (idx === 0) badge = <div style={{ ...badgeStyle, background: 'linear-gradient(135deg, #fbbf24 0%, #f59e0b 100%)', boxShadow: '0 2px 6px rgba(245,158,11,0.4)' }} title="Rank #1"><LocalFireDepartmentIcon sx={{fontSize: 13}}/></div>;
-                            else if (idx === 1) badge = <div style={{ ...badgeStyle, background: 'linear-gradient(135deg, #cbd5e1 0%, #94a3b8 100%)', boxShadow: '0 2px 6px rgba(148,163,184,0.4)' }} title="Rank #2"><LocalFireDepartmentIcon sx={{fontSize: 13}}/></div>;
-                            else if (idx === 2) badge = <div style={{ ...badgeStyle, background: 'linear-gradient(135deg, #d97706 0%, #b45309 100%)', boxShadow: '0 2px 6px rgba(180,83,9,0.4)' }} title="Rank #3"><LocalFireDepartmentIcon sx={{fontSize: 13}}/></div>;
-                        }
+              {showAnalytics && (() => {
+                const tabBtnStyle = (active) => ({
+                  padding: '8px 18px', border: active ? 'none' : '1.5px solid #e2e8f0',
+                  background: active ? '#2563eb' : '#fff', color: active ? '#fff' : '#475569',
+                  borderRadius: '10px', fontSize: '13px', fontWeight: 700, cursor: 'pointer',
+                  boxShadow: active ? '0 2px 8px rgba(37,99,235,0.25)' : 'none',
+                  transition: 'all 0.2s', fontFamily: 'inherit',
+                })
 
-                        return (
-                          <div key={image._id + '_' + idx} style={{ background: '#fff', borderRadius: '16px', border: '1px solid #e2e8f0', padding: '16px 24px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', boxShadow: '0 2px 10px rgba(15,23,42,0.03)', transition: 'all 0.25s cubic-bezier(0.4, 0, 0.2, 1)', position: 'relative' }} onClick={()=>openAsset(image)} onMouseOver={e=>{e.currentTarget.style.transform='translateY(-3px)'; e.currentTarget.style.boxShadow='0 12px 24px rgba(15,23,42,0.08)'; e.currentTarget.style.borderColor='#cbd5e1'}} onMouseOut={e=>{e.currentTarget.style.transform='none'; e.currentTarget.style.boxShadow='0 2px 10px rgba(15,23,42,0.03)'; e.currentTarget.style.borderColor='#e2e8f0'}}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '18px', minWidth: 0 }}>
-                              <div style={{ fontSize: '18px', fontWeight: 800, color: '#94a3b8', width: '28px', textAlign: 'right', fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>{idx + 1}.</div>
-                              <div style={{ width: '52px', height: '52px', borderRadius: '14px', background: 'linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#2563eb', flexShrink: 0, boxShadow: 'inset 0 2px 4px rgba(255,255,255,0.6)' }}>
-                                <FileIcon size={28} extension={ext} mimeType={image.mimeType} />
-                              </div>
-                              <div style={{ minWidth: 0 }}>
-                                <div style={{ display: 'flex', alignItems: 'center', marginBottom: '4px' }}>
-                                  <div style={{ fontWeight: 700, color: '#0f172a', fontSize: '14px', letterSpacing: '-0.2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '320px' }}>{image.originalName}</div>
-                                  {badge}
+                // Determine files to show in All/Top10 tab
+                const displayFiles = analyticsTab === 'all'
+                  ? (analyticsSearchResults !== null ? analyticsSearchResults : dbAllFiles)
+                  : topFiles
+
+                const maxViews = Math.max(1, ...displayFiles.map(f => f.views || 0))
+                const totalViewsAll = insights?.total_views || 0
+
+                // Loading state
+                if (!dbReady) {
+                  return (
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '40vh', gap: '16px', color: '#64748b' }}>
+                      <div style={{ width: 40, height: 40, border: '3px solid #e2e8f0', borderTopColor: '#2563eb', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
+                      <style>{`@keyframes spin{100%{transform:rotate(360deg)}}`}</style>
+                      <span style={{ fontSize: '14px', fontWeight: 600 }}>
+                        {dbInitialising ? 'Initialising analytics…' : 'Loading analytics data…'}
+                      </span>
+                    </div>
+                  )
+                }
+
+                return (
+                  <div>
+                    {/* Tab Bar */}
+                    <div className="tcdn-section-header" style={{ paddingTop: '4px', marginBottom: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                        {[['all','All Files'],['top10','Top 10'],['bytype','By Type'],['insights','Insights']].map(([key, label]) => (
+                          <button key={key} onClick={() => setAnalyticsTab(key)} style={tabBtnStyle(analyticsTab === key)}>{label}</button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* ── All Files + Top 10 shared list ── */}
+                    {(analyticsTab === 'all' || analyticsTab === 'top10') && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                        {displayFiles.length === 0 && (
+                          <div style={{ padding: '48px', textAlign: 'center', color: '#64748b', background: '#fff', borderRadius: '20px', border: '2px dashed #cbd5e1' }}>
+                            <AssessmentIcon sx={{ fontSize: 56, color: '#e2e8f0', marginBottom: '16px', display: 'block', margin: '0 auto 16px' }} />
+                            <div style={{ fontSize: '16px', fontWeight: 600, color: '#475569' }}>
+                              {analyticsTab === 'top10' ? 'No views recorded yet.' : 'No files found.'}
+                            </div>
+                            <div style={{ fontSize: '13px', marginTop: '6px' }}>Direct asset renders and dashboard previews are counted.</div>
+                          </div>
+                        )}
+                        {displayFiles.map((file, idx) => {
+                          const percent = ((file.views || 0) / maxViews) * 100
+                          const ext = file.ext || file.name?.split('.').pop()?.toLowerCase() || ''
+                          let badge = null
+                          if (analyticsTab === 'top10' && idx < 3) {
+                            const badgeStyle = { color: '#fff', width: 22, height: 22, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, marginLeft: '8px' }
+                            const badgePresets = [
+                              { Icon: EmojiEventsIcon, background: 'linear-gradient(135deg,#fbbf24,#f59e0b)', shadow: '0 2px 6px rgba(245,158,11,0.4)' },
+                              { Icon: EmojiEventsIcon, background: 'linear-gradient(135deg,#cbd5e1,#94a3b8)', shadow: '0 2px 6px rgba(148,163,184,0.4)' },
+                              { Icon: EmojiEventsIcon, background: 'linear-gradient(135deg,#d97706,#b45309)', shadow: '0 2px 6px rgba(180,83,9,0.4)' },
+                            ]
+                            const { Icon, background, shadow } = badgePresets[idx]
+                            badge = <div style={{ ...badgeStyle, background, boxShadow: shadow }}><Icon sx={{ fontSize: 14 }} /></div>
+                          }
+                          const assetObj = analyticsData.find(a => a._id === file.id) || { _id: file.id, originalName: file.name, mimeType: file.mime_type }
+                          return (
+                            <div key={file.id + '_' + idx}
+                              style={{ background: '#fff', borderRadius: '14px', border: '1.5px solid #e2e8f0', padding: '14px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', transition: 'all 0.2s', boxShadow: '0 1px 6px rgba(15,23,42,0.04)' }}
+                              onClick={() => openAsset(assetObj)}
+                              onMouseOver={e => { e.currentTarget.style.transform = 'translateY(-2px)'; e.currentTarget.style.boxShadow = '0 8px 20px rgba(15,23,42,0.09)'; e.currentTarget.style.borderColor = '#c7d7fc' }}
+                              onMouseOut={e => { e.currentTarget.style.transform = 'none'; e.currentTarget.style.boxShadow = '0 1px 6px rgba(15,23,42,0.04)'; e.currentTarget.style.borderColor = '#e2e8f0' }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '14px', minWidth: 0 }}>
+                                <div style={{ fontSize: '15px', fontWeight: 800, color: '#c7d5ef', width: '26px', textAlign: 'right', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>{idx + 1}.</div>
+                                <div style={{ width: 46, height: 46, borderRadius: '12px', background: 'linear-gradient(135deg,#eff6ff,#dbeafe)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                                  <FileIcon size={26} extension={ext} mimeType={file.mime_type} />
                                 </div>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                                  {folderName && (
-                                    <span style={{ fontSize: '11.5px', color: '#2563eb', background: '#eff6ff', padding: '2px 8px', borderRadius: '6px', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                                      <FolderIcon sx={{ fontSize: 11 }} /> {folderName}
+                                <div style={{ minWidth: 0 }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '3px' }}>
+                                    <div style={{ fontWeight: 700, color: '#0f172a', fontSize: '13.5px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '320px' }}>{file.name}</div>
+                                    {badge}
+                                  </div>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', color: '#2563eb', background: '#eff6ff', padding: '2px 8px', borderRadius: '5px', fontWeight: 600 }}>
+                                      <FolderIcon sx={{ fontSize: 12 }} /> {file.folder_name || 'Root'}
                                     </span>
-                                  )}
-                                  {!folderName && (
-                                    <span style={{ fontSize: '11.5px', color: '#94a3b8', fontWeight: 500 }}>Root</span>
-                                  )}
-                                  <span style={{ fontSize: '11px', color: '#94a3b8' }}>{image.mimeType?.split('/')[1]?.toUpperCase() || 'FILE'}</span>
+                                    <span style={{ fontSize: '11px', color: '#94a3b8', fontWeight: 600, textTransform: 'uppercase' }}>{ext}</span>
+                                  </div>
+                                </div>
+                              </div>
+                              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', minWidth: '130px', flexShrink: 0 }}>
+                                <div style={{ fontSize: '20px', fontWeight: 900, color: '#0f172a', display: 'flex', alignItems: 'baseline', gap: '5px' }}>
+                                  {(file.views || 0).toLocaleString()} <span style={{ fontSize: '10px', color: '#64748b', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.8px' }}>Views</span>
+                                </div>
+                                <div style={{ width: '100%', height: '5px', background: '#f1f5f9', borderRadius: '5px', marginTop: '8px', overflow: 'hidden' }}>
+                                  <div style={{ width: `${percent}%`, height: '100%', background: 'linear-gradient(90deg,#60a5fa,#2563eb)', borderRadius: '5px', transition: 'width 0.6s ease-out' }} />
                                 </div>
                               </div>
                             </div>
-                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', minWidth: '140px', flexShrink: 0 }}>
-                              <div style={{ fontSize: '22px', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'baseline', gap: '6px', letterSpacing: '-0.5px' }}>
-                                {image.views || 0} <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.8px' }}>Hits</span>
+                          )
+                        })}
+                      </div>
+                    )}
+
+                    {/* ── By Type tab ── */}
+                    {analyticsTab === 'bytype' && (
+                      <div>
+                        <div style={{ marginBottom: '16px', fontSize: '13px', color: '#64748b', fontWeight: 600 }}>
+                          Counts reflect successful direct renders and dashboard previews per file type.
+                        </div>
+                        {typeBreakdown.length === 0 ? (
+                          <div style={{ padding: '48px', textAlign: 'center', color: '#64748b', background: '#fff', borderRadius: '20px', border: '2px dashed #cbd5e1' }}>
+                            <AssessmentIcon sx={{ fontSize: 56, color: '#e2e8f0', display: 'block', margin: '0 auto 16px' }} />
+                            <div style={{ fontSize: '16px', fontWeight: 600 }}>No data yet</div>
+                          </div>
+                        ) : (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                            {typeBreakdown.map((row, idx) => {
+                              const maxT = Math.max(1, ...typeBreakdown.map(r => r.total_views || 0))
+                              const pct = ((row.total_views || 0) / maxT) * 100
+                              const colors = ['#2563eb','#7c3aed','#0891b2','#059669','#d97706','#dc2626','#db2777','#64748b']
+                              const color = colors[idx % colors.length]
+                              return (
+                                <div key={row.file_type} style={{ background: '#fff', borderRadius: '14px', border: '1.5px solid #e2e8f0', padding: '16px 20px', boxShadow: '0 1px 4px rgba(15,23,42,0.04)' }}>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                      <div style={{ width: 10, height: 10, borderRadius: '50%', background: color, flexShrink: 0 }} />
+                                      <span style={{ fontWeight: 800, fontSize: '14px', color: '#0f172a', textTransform: 'uppercase', letterSpacing: '0.5px' }}>{row.file_type || 'Unknown'}</span>
+                                    </div>
+                                    <div style={{ display: 'flex', gap: '24px', fontSize: '13px', fontWeight: 700 }}>
+                                      <span style={{ color: '#475569' }}>{Number(row.total_files || 0).toLocaleString()} <span style={{ color: '#94a3b8', fontWeight: 500, fontSize: '11px' }}>files</span></span>
+                                      <span style={{ color }}>{Number(row.total_views || 0).toLocaleString()} <span style={{ color: '#94a3b8', fontWeight: 500, fontSize: '11px' }}>views</span></span>
+                                    </div>
+                                  </div>
+                                  <div style={{ width: '100%', height: '8px', background: '#f1f5f9', borderRadius: '8px', overflow: 'hidden' }}>
+                                    <div style={{ width: `${pct}%`, height: '100%', background: color, borderRadius: '8px', transition: 'width 0.6s ease-out', opacity: 0.85 }} />
+                                  </div>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* ── Insights tab ── */}
+                    {analyticsTab === 'insights' && (
+                      <div>
+                        {!insights ? (
+                          <div style={{ padding: '48px', textAlign: 'center', color: '#64748b' }}>Loading insights…</div>
+                        ) : (
+                          <div>
+                            {/* Summary stat cards */}
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', marginBottom: '24px' }}>
+                              {[
+                                { label: 'Total Files', value: Number(insights.total_files || 0).toLocaleString(), Icon: FolderIcon, color: '#2563eb', bg: '#eff6ff' },
+                                { label: 'Total Views', value: Number(insights.total_views || 0).toLocaleString(), Icon: VisibilityIcon, color: '#7c3aed', bg: '#f5f3ff' },
+                                { label: 'Unique File Types', value: Number(insights.unique_types || 0).toLocaleString(), Icon: CategoryIcon, color: '#0891b2', bg: '#ecfeff' },
+                                { label: 'Peak Views (1 File)', value: Number(insights.max_views || 0).toLocaleString(), Icon: LocalFireDepartmentIcon, color: '#d97706', bg: '#fffbeb' },
+                              ].map(card => (
+                                <div key={card.label} style={{ background: '#fff', borderRadius: '16px', border: '1.5px solid #e2e8f0', padding: '20px 24px', boxShadow: '0 2px 8px rgba(15,23,42,0.04)' }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
+                                    <div style={{ width: 38, height: 38, borderRadius: '10px', background: card.bg, color: card.color, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><card.Icon sx={{ fontSize: 20 }} /></div>
+                                    <span style={{ fontSize: '12px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.5px' }}>{card.label}</span>
+                                  </div>
+                                  <div style={{ fontSize: '28px', fontWeight: 900, color: card.color, letterSpacing: '-1px' }}>{card.value}</div>
+                                </div>
+                              ))}
+                            </div>
+
+                            {/* Top file & top type */}
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+                              <div style={{ background: '#fff', borderRadius: '16px', border: '1.5px solid #e2e8f0', padding: '20px 24px', boxShadow: '0 2px 8px rgba(15,23,42,0.04)' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '11px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '8px' }}><EmojiEventsIcon sx={{ fontSize: 14 }} /> Most Requested File</div>
+                                <div style={{ fontWeight: 700, color: '#0f172a', fontSize: '14px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{insights.top_file || '—'}</div>
                               </div>
-                              <div style={{ width: '100%', height: '6px', background: '#f1f5f9', borderRadius: '6px', marginTop: '10px', overflow: 'hidden' }}>
-                                <div style={{ width: `${percent}%`, height: '100%', background: 'linear-gradient(90deg, #60a5fa 0%, #2563eb 100%)', borderRadius: '6px', transition: 'width 0.5s ease-out' }}></div>
+                              <div style={{ background: '#fff', borderRadius: '16px', border: '1.5px solid #e2e8f0', padding: '20px 24px', boxShadow: '0 2px 8px rgba(15,23,42,0.04)' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '11px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '8px' }}><AssessmentIcon sx={{ fontSize: 14 }} /> Top File Type by Views</div>
+                                <div style={{ fontWeight: 900, color: '#2563eb', fontSize: '22px', textTransform: 'uppercase' }}>{insights.top_type || '—'}</div>
                               </div>
                             </div>
                           </div>
-                        )
-                    })}
-                    {(analyticsTab === 'top10' ? analyticsData.filter(img => img.views > 0).slice(0, 10) : analyticsData).filter(img => !analyticsSearch || img.originalName?.toLowerCase().includes(analyticsSearch.toLowerCase())).length === 0 && (
-                      <div style={{ padding: '48px', textAlign: 'center', color: '#64748b', background: '#fff', borderRadius: '20px', border: '2px dashed #cbd5e1' }}>
-                        <AssessmentIcon sx={{ fontSize: 56, color: '#e2e8f0', marginBottom: '16px' }} />
-                        <div style={{ fontSize: '16px', fontWeight: 600, color: '#475569' }}>No files found to track.</div>
-                        <div style={{ fontSize: '13px', marginTop: '6px' }}>When your files are accessed, their stats will appear here.</div>
+                        )}
                       </div>
                     )}
                   </div>
-                </div>
-              )}
+                )
+              })()}
+
+
 
               {/* Trash View */}
               {showTrash && (
@@ -1913,7 +2249,17 @@ const DashboardView = () => {
                                   style={{ accentColor: '#2563eb', cursor: 'pointer' }}
                                 />
                               </td>
-                              <td style={{ padding: '12px 16px', fontWeight: 600, color: '#1e293b' }}><div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}><FolderIcon sx={{ fontSize: 16, color: '#fbbf24' }} />{folder.name}</div></td>
+                              <td style={{ padding: '12px 16px', fontWeight: 600, color: '#1e293b' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                  <FolderIcon sx={{ fontSize: 16, color: '#fbbf24' }} />
+                                  <div style={{ display: 'flex', flexDirection: 'column' }}>
+                                    <span>{folder.name}</span>
+                                    {folder.absolutePath && (
+                                      <span style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 500, marginTop: '2px', textTransform: 'none', letterSpacing: '0' }}>{folder.absolutePath}</span>
+                                    )}
+                                  </div>
+                                </div>
+                              </td>
                               <td style={{ padding: '12px 16px' }}><span style={{ fontSize: '11px', fontWeight: 700, padding: '3px 10px', borderRadius: '6px', background: '#fffbeb', color: '#d97706' }}>Folder</span></td>
                               <td style={{ padding: '12px 16px', fontSize: '12.5px', color: '#334155' }}>—</td>
                               <td style={{ padding: '12px 16px', fontSize: '12.5px', color: '#334155' }}>{new Date(folder.updatedAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}</td>
@@ -1935,9 +2281,19 @@ const DashboardView = () => {
                                   style={{ accentColor: '#2563eb', cursor: 'pointer' }}
                                 />
                               </td>
-                              <td style={{ padding: '12px 16px', fontWeight: 600, color: '#1e293b' }}><div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}><DescriptionIcon sx={{ fontSize: 16, color: '#5c9eff' }} />{image.originalName}</div></td>
+                              <td style={{ padding: '12px 16px', fontWeight: 600, color: '#1e293b' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                  <DescriptionIcon sx={{ fontSize: 16, color: '#5c9eff' }} />
+                                  <div style={{ display: 'flex', flexDirection: 'column' }}>
+                                    <span>{image.originalName}</span>
+                                    {image.absolutePath && (
+                                      <span style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 500, marginTop: '2px', textTransform: 'none', letterSpacing: '0' }}>{image.absolutePath}</span>
+                                    )}
+                                  </div>
+                                </div>
+                              </td>
                               <td style={{ padding: '12px 16px' }}><span style={{ fontSize: '11px', fontWeight: 700, padding: '3px 10px', borderRadius: '6px', background: '#f0f6ff', color: '#2563eb' }}>{image.mimeType?.split('/')[1]?.toUpperCase() || 'FILE'}</span></td>
-                              <td style={{ padding: '12px 16px', fontSize: '12.5px', color: '#334155' }}>{formatSize(image.size)}</td>
+                            <td style={{ padding: '12px 16px', fontSize: '12.5px', color: '#334155' }}>{formatSize(image.size)}</td>
                               <td style={{ padding: '12px 16px', fontSize: '12.5px', color: '#334155' }}>{new Date(image.updatedAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}</td>
                               <td style={{ padding: '12px 16px' }}>
                                 <div style={{ display: 'flex', gap: '8px' }}>
@@ -1962,7 +2318,7 @@ const DashboardView = () => {
 
                   {storageRequestsData.length === 0 ? (
                     <div style={{ padding: '48px', textAlign: 'center', color: '#64748b', background: '#fff', borderRadius: '20px', border: '2px dashed #cbd5e1' }}>
-                      <CloudAlertIcon sx={{ fontSize: 56, color: '#e2e8f0', marginBottom: '16px' }} />
+                      <svg xmlns="http://www.w3.org/2000/svg" width="56" height="56" viewBox="0 -960 960 960" fill="#e2e8f0" style={{ marginBottom: '16px' }}><path d="M260-160q-91 0-155.5-63T40-377q0-78 47-139t123-78q25-92 100-149t170-57q117 0 198.5 81.5T760-520q69 8 114.5 59.5T920-340q0 75-52.5 127.5T740-160H260Zm0-80h480q42 0 71-29t29-71q0-42-29-71t-71-29h-60v-80q0-83-58.5-141.5T480-720q-83 0-141.5 58.5T280-520h-20q-58 0-99 41t-41 99q0 58 41 99t99 41Zm220-240Zm28.5 148.5Q520-343 520-360t-11.5-28.5Q497-400 480-400t-28.5 11.5Q440-377 440-360t11.5 28.5Q463-320 480-320t28.5-11.5ZM440-460h80v-180h-80v180Z"/></svg>
                       <div style={{ fontSize: '16px', fontWeight: 600, color: '#475569' }}>No storage requests found.</div>
                       <div style={{ fontSize: '13px', marginTop: '6px' }}>Your storage quota requests will appear here.</div>
                     </div>
@@ -1980,110 +2336,113 @@ const DashboardView = () => {
                           <div key={req._id || idx} style={{
                             background: '#fff', borderRadius: '12px', border: '1px solid #e2e8f0', 
                             borderLeft: `5px solid ${isApproved ? '#10b981' : isRejected ? '#ef4444' : '#f59e0b'}`,
-                            padding: '16px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                            padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: '12px',
                             boxShadow: '0 2px 8px rgba(15,23,42,0.02)', transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
                             position: 'relative'
                           }}
                           onMouseOver={e=>{e.currentTarget.style.transform='translateX(4px)'; e.currentTarget.style.boxShadow='0 8px 16px rgba(15,23,42,0.06)'; e.currentTarget.style.borderColor='#cbd5e1'}}
                           onMouseOut={e=>{e.currentTarget.style.transform='none'; e.currentTarget.style.boxShadow='0 2px 8px rgba(15,23,42,0.02)'; e.currentTarget.style.borderColor='#e2e8f0'; e.currentTarget.style.borderLeftColor=isApproved ? '#10b981' : isRejected ? '#ef4444' : '#f59e0b'}}
                           >
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '32px', flex: 1 }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '16px', minWidth: '220px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '24px' }}>
+                              
+                              {/* 1. User Info */}
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '16px', width: '250px', flexShrink: 0 }}>
                                 <div style={{ width: '40px', height: '40px', borderRadius: '10px', background: 'linear-gradient(135deg, #f1f5f9 0%, #e2e8f0 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#475569', fontWeight: 800, fontSize: '16px', flexShrink: 0, boxShadow: 'inset 0 2px 4px rgba(255,255,255,0.6)' }}>
                                   {req.username?.charAt(0).toUpperCase()}
                                 </div>
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                                  <div style={{ fontWeight: 800, color: '#0f172a', fontSize: '15px', letterSpacing: '-0.3px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{req.username}</div>
-                                  <span style={{ fontSize: '11px', color: '#94a3b8', fontWeight: 600 }}>{new Date(req.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
-                                  {req.reason && authStore.user?.role === 'admin' && <span style={{ fontSize: '12px', color: '#475569', marginTop: '4px', maxWidth: '250px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={req.reason}><strong>Reason:</strong> {req.reason}</span>}
-                                  {req.adminRemarks && authStore.user?.role !== 'admin' && <span style={{ fontSize: '12px', color: isApproved ? '#059669' : isRejected ? '#dc2626' : '#64748b', marginTop: '2px', maxWidth: '250px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={req.adminRemarks}><strong>Remarks:</strong> {req.adminRemarks}</span>}
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                                  <div style={{ fontWeight: 800, color: '#0f172a', fontSize: '15px', letterSpacing: '-0.3px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', lineHeight: '1' }}>{req.username}</div>
+                                  <span style={{ fontSize: '12px', color: '#64748b', fontWeight: 600, lineHeight: '1' }}>{new Date(req.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
                                 </div>
                               </div>
                               
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1 }}>
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                                  <span style={{ color: '#64748b', fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Current Quota</span>
-                                  <span style={{ fontWeight: 700, color: '#1e293b', fontSize: '14px' }}>{req.currentQuotaMB} MB</span>
+                              {/* 2. Quotas */}
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '16px', flex: 1 }}>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-end' }}>
+                                  <span style={{ fontWeight: 800, color: '#1e293b', fontSize: '15px', lineHeight: '1' }}>{req.currentQuotaMB} <span style={{fontSize:'12px', fontWeight: 600, color: '#94a3b8'}}>MB</span></span>
+                                  <span style={{ color: '#64748b', fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.5px', lineHeight: '1' }}>Current Quota</span>
                                 </div>
-                                <div style={{ width: '32px', height: '1px', background: '#cbd5e1', position: 'relative' }}>
-                                  <div style={{ position: 'absolute', right: '-4px', top: '-4px', width: '8px', height: '8px', borderTop: '2px solid #cbd5e1', borderRight: '2px solid #cbd5e1', transform: 'rotate(45deg)' }}></div>
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '24px', color: '#cbd5e1' }}>
+                                  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
                                 </div>
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                                  <span style={{ color: '#3b82f6', fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Requested Quota</span>
-                                  <span style={{ fontWeight: 800, color: '#1d4ed8', fontSize: '14px' }}>{req.requestedQuotaMB} MB</span>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-start' }}>
+                                  <span style={{ fontWeight: 800, color: '#1d4ed8', fontSize: '15px', lineHeight: '1' }}>{req.requestedQuotaMB} <span style={{fontSize:'12px', fontWeight: 600, color: '#93c5fd'}}>MB</span></span>
+                                  <span style={{ color: '#3b82f6', fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.5px', lineHeight: '1' }}>Requested Quota</span>
                                 </div>
                               </div>
-                            </div>
-                            
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '24px', flexShrink: 0 }}>
-                              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px', minWidth: '120px' }}>
+                              
+                              {/* 3. Status Badge */}
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start', flex: 1, paddingLeft: '40px' }}>
                                 <span style={{
-                                  padding: '4px 12px', borderRadius: '6px', fontSize: '11px', fontWeight: '800', letterSpacing: '0.5px', textTransform: 'uppercase',
+                                  padding: '6px 14px', borderRadius: '8px', fontSize: '11px', fontWeight: '800', letterSpacing: '0.5px', textTransform: 'uppercase',
                                   background: isApproved ? '#ecfdf5' : isRejected ? '#fef2f2' : '#fffbeb',
                                   color: isApproved ? '#059669' : isRejected ? '#dc2626' : '#d97706',
+                                  lineHeight: '1', display: 'inline-flex', alignItems: 'center', justifyContent: 'center'
                                 }}>
                                   {req.status}
                                 </span>
-                                {isApproved && req.approvedQuotaMB && (
-                                  <span style={{ fontSize: '11px', color: '#059669', fontWeight: 700 }}>
-                                    Approved: {req.approvedQuotaMB} MB
-                                  </span>
-                                )}
                               </div>
                               
-                              {authStore.user?.role === 'admin' && (
-                                <div style={{ width: '1px', height: '40px', background: '#e2e8f0' }}></div>
-                              )}
-                              
-                              {authStore.user?.role === 'admin' && (
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: '170px', justifyContent: 'flex-end' }}>
-                                  {isPending ? (
-                                    <>
-                                      <button 
-                                        disabled={adminStorageProcessing} 
-                                        onClick={() => { setAdminStorageAction({ reqId: req._id, action: 'approve' }); setAdminStorageQuota(req.requestedQuotaMB); }} 
-                                        style={{ display: 'flex', alignItems: 'center', gap: '4px', background: 'linear-gradient(135deg, #22c55e 0%, #16a34a 100%)', color: '#fff', border: 'none', borderRadius: '8px', padding: '8px 14px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', boxShadow: '0 2px 6px rgba(22,163,74,0.3)', transition: 'all 0.2s', opacity: adminStorageProcessing ? 0.7 : 1 }}
-                                        onMouseOver={e => e.currentTarget.style.filter = 'brightness(1.1)'}
-                                        onMouseOut={e => e.currentTarget.style.filter = 'none'}
-                                      >
-                                        <CheckIcon sx={{ fontSize: 16 }} /> Approve
-                                      </button>
-                                      <button 
-                                        disabled={adminStorageProcessing} 
-                                        onClick={() => { setAdminStorageAction({ reqId: req._id, action: 'reject' }); }} 
-                                        style={{ display: 'flex', alignItems: 'center', gap: '4px', background: '#fff', color: '#ef4444', border: '1px solid #fca5a5', borderRadius: '8px', padding: '7px 13px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', transition: 'all 0.2s', opacity: adminStorageProcessing ? 0.7 : 1 }}
-                                        onMouseOver={e => { e.currentTarget.style.background = '#fef2f2'; e.currentTarget.style.borderColor = '#ef4444' }}
-                                        onMouseOut={e => { e.currentTarget.style.background = '#fff'; e.currentTarget.style.borderColor = '#fca5a5' }}
-                                      >
-                                        <CloseIcon sx={{ fontSize: 16 }} /> Reject
-                                      </button>
-                                    </>
-                                  ) : (
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#64748b', fontWeight: 700, padding: '6px 10px', background: '#f8fafc', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
-                                        <CheckIcon sx={{ fontSize: 14, color: '#94a3b8' }} /> Processed
-                                      </span>
-                                      <button 
-                                        onClick={() => {
-                                          if (window.confirm('Are you sure you want to dismiss this storage request from your view?')) {
-                                            const next = [...dismissedRequests, req._id];
-                                            setDismissedRequests(next);
-                                            localStorage.setItem('tcdn_dismissed_requests', JSON.stringify(next));
-                                            toast.success('Storage request dismissed from view');
-                                          }
-                                        }}
-                                        style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '32px', height: '32px', background: '#fff', color: '#ef4444', border: '1px solid #fca5a5', borderRadius: '6px', cursor: 'pointer', transition: 'all 0.2s' }}
-                                        title="Delete Request"
-                                        onMouseOver={e => { e.currentTarget.style.background = '#fef2f2'; e.currentTarget.style.borderColor = '#ef4444' }}
-                                        onMouseOut={e => { e.currentTarget.style.background = '#fff'; e.currentTarget.style.borderColor = '#fca5a5' }}
-                                      >
-                                        <DeleteIcon sx={{ fontSize: 16 }} />
-                                      </button>
-                                    </div>
-                                  )}
-                                </div>
-                              )}
+                              {/* 4. Actions */}
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '16px', width: '200px', justifyContent: 'flex-end', flexShrink: 0 }}>
+                                {authStore.user?.role === 'admin' && (
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', justifyContent: 'flex-end' }}>
+                                    {isPending ? (
+                                      <>
+                                        <button 
+                                          disabled={adminStorageProcessing} 
+                                          onClick={() => { setAdminStorageAction({ reqId: req._id, action: 'approve' }); setAdminStorageQuota(req.requestedQuotaMB); }} 
+                                          style={{ display: 'flex', alignItems: 'center', gap: '4px', background: 'linear-gradient(135deg, #22c55e 0%, #16a34a 100%)', color: '#fff', border: 'none', borderRadius: '8px', padding: '8px 14px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', boxShadow: '0 2px 6px rgba(22,163,74,0.3)', transition: 'all 0.2s', opacity: adminStorageProcessing ? 0.7 : 1 }}
+                                          onMouseOver={e => e.currentTarget.style.filter = 'brightness(1.1)'}
+                                          onMouseOut={e => e.currentTarget.style.filter = 'none'}
+                                        >
+                                          <CheckIcon sx={{ fontSize: 16 }} /> Approve
+                                        </button>
+                                        <button 
+                                          disabled={adminStorageProcessing} 
+                                          onClick={() => { setAdminStorageAction({ reqId: req._id, action: 'reject' }); }} 
+                                          style={{ display: 'flex', alignItems: 'center', gap: '4px', background: '#fff', color: '#ef4444', border: '1px solid #fca5a5', borderRadius: '8px', padding: '7px 13px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', transition: 'all 0.2s', opacity: adminStorageProcessing ? 0.7 : 1 }}
+                                          onMouseOver={e => { e.currentTarget.style.background = '#fef2f2'; e.currentTarget.style.borderColor = '#ef4444' }}
+                                          onMouseOut={e => { e.currentTarget.style.background = '#fff'; e.currentTarget.style.borderColor = '#fca5a5' }}
+                                        >
+                                          <CloseIcon sx={{ fontSize: 16 }} /> Reject
+                                        </button>
+                                      </>
+                                    ) : (
+                                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#64748b', fontWeight: 700, padding: '6px 10px', background: '#f8fafc', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
+                                          <CheckIcon sx={{ fontSize: 14, color: '#94a3b8' }} /> Processed
+                                        </span>
+                                        <button 
+                                          onClick={() => deleteStorageRequest(req._id)}
+                                          style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '32px', height: '32px', background: '#fff', color: '#ef4444', border: '1px solid #fca5a5', borderRadius: '6px', cursor: 'pointer', transition: 'all 0.2s' }}
+                                          title="Delete Request"
+                                          onMouseOver={e => { e.currentTarget.style.background = '#fef2f2'; e.currentTarget.style.borderColor = '#ef4444' }}
+                                          onMouseOut={e => { e.currentTarget.style.background = '#fff'; e.currentTarget.style.borderColor = '#fca5a5' }}
+                                        >
+                                          <DeleteIcon sx={{ fontSize: 16 }} />
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                                
+                              </div>
                             </div>
+                            
+                            {(req.reason || req.adminRemarks || (isApproved && req.approvedQuotaMB)) && (
+                              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '24px', paddingTop: '12px', borderTop: '1px dashed #e2e8f0', fontSize: '12px' }}>
+                                {req.reason && authStore.user?.role === 'admin' && (
+                                  <div style={{ color: '#475569' }}><strong style={{ color: '#1e293b' }}>Reason:</strong> {req.reason}</div>
+                                )}
+                                {req.adminRemarks && authStore.user?.role !== 'admin' && (
+                                  <div style={{ color: isApproved ? '#059669' : isRejected ? '#dc2626' : '#64748b' }}><strong style={{ color: '#1e293b' }}>Remarks:</strong> {req.adminRemarks}</div>
+                                )}
+                                {isApproved && req.approvedQuotaMB && (
+                                  <div style={{ color: '#059669', fontWeight: 600 }}>Approved Quota: {req.approvedQuotaMB} MB</div>
+                                )}
+                              </div>
+                            )}
                           </div>
                         )
                       })}
@@ -2134,7 +2493,10 @@ const DashboardView = () => {
                       </div>
                       <div className="tcdn-folders-grid">
                         {pagedFolders.map((folder, idx) => (
-                          <div key={folder._id + '_' + idx} className="tcdn-folder-card" onDoubleClick={() => navigateToFolder(folder._id, folder.name)}>
+                          <div key={folder._id + '_' + idx} data-id={folder._id} className={`tcdn-folder-card ${explorerStore.selectedIds.includes(folder._id) ? 'selected' : ''}`} onDoubleClick={() => navigateToFolder(folder._id, folder.name)} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }} onClick={(e) => {
+    if (e.ctrlKey || e.metaKey) explorerStore.toggleSelectedId(folder._id);
+    else if (!e.shiftKey) explorerStore.setSelectedIds([folder._id]);
+}}>
                             <div className="tcdn-folder-card-top">
                               <div className="tcdn-folder-icon-wrap"><FolderIcon sx={{ fontSize: 48, color: '#2563eb' }} /></div>
                               {!isViewer && (
@@ -2182,13 +2544,21 @@ const DashboardView = () => {
                       </div>
                       <div className="tcdn-files-grid" style={{ gridTemplateColumns: thumbnailCols[viewMode] }}>
                         {pagedImages.map((image, idx) => (
-                          <div key={image._id + '_' + idx} className="tcdn-file-card">
+                          <div key={image._id + '_' + idx} data-id={image._id} className={`tcdn-file-card ${explorerStore.selectedIds.includes(image._id) ? 'selected' : ''}`} onClick={(e) => {
+    if (e.ctrlKey || e.metaKey) explorerStore.toggleSelectedId(image._id);
+    else if (!e.shiftKey) explorerStore.setSelectedIds([image._id]);
+}} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); 
+    if (!explorerStore.selectedIds.includes(image._id)) {
+        explorerStore.setSelectedIds([image._id]);
+    }
+    setContextMenu({ x: e.clientX, y: e.clientY, type: "asset", target: image });
+}}>
                             <div className="tcdn-file-thumb" style={{ height:`${thumbH[viewMode]}px` }}>
                               {image.type==='video'
-                                ? <video src={image.cdnUrl} muted onMouseOver={e=>e.target.play()} onMouseOut={e=>{e.target.pause();e.target.currentTime=0}}/>
+                                ? <video src={getInlineAssetUrl(image.cdnUrl)} muted onMouseOver={e=>e.target.play()} onMouseOut={e=>{e.target.pause();e.target.currentTime=0}}/>
                                 : (image.type==='document' || image.type==='audio' || image.type==='binary' || image.type==='code')
                                   ? <div className="tcdn-doc-thumb"><FileIcon size={48} extension={image.originalName?.split('.').pop()} mimeType={image.mimeType} /></div>
-                                  : <img src={image.cdnUrl + '?inline=1'} alt={image.originalName} loading="lazy"/>}
+                                  : <img src={getInlineAssetUrl(image.cdnUrl)} alt={image.originalName} loading="lazy"/>}
                               {image.type==='video'&&<div className="tcdn-video-badge"><MovieIcon sx={{ fontSize: 10 }} /></div>}
                               <div className="tcdn-thumb-overlay" style={{ gap: '12px' }}>
                                 <button className="tcdn-overlay-btn" onClick={(e) => { e.stopPropagation(); openInNewTab(image) }} title="Open in new tab"><OpenInNewIcon sx={{ fontSize: 16 }} /></button>
@@ -2245,7 +2615,7 @@ const DashboardView = () => {
               {isExplorerView && !showExplorerSkeleton && hasExplorerItems && viewMode === 'list' && (
                 <div className="tcdn-listview">
                   {sortedFolders.map((folder, idx) => (
-                    <div key={folder._id + '_' + idx} className="tcdn-list-item" onDoubleClick={()=>navigateToFolder(folder._id,folder.name)}>
+                    <div key={folder._id + '_' + idx} className="tcdn-list-item" onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }} onDoubleClick={()=>navigateToFolder(folder._id,folder.name)}>
                       <FolderIcon sx={{ fontSize: 20, color: '#2563eb' }} />
                       <span className="tcdn-list-name" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                         {folder.isTrashed && <span style={{ fontSize: '10px', background: '#fee2e2', color: '#ef4444', padding: '1px 4px', borderRadius: '4px', fontWeight: 700, flexShrink: 0 }}>TRASH</span>}
@@ -2273,8 +2643,8 @@ const DashboardView = () => {
                     </div>
                   ))}
                   {sortedImages.map((image, idx) => (
-                    <div key={image._id + '_' + idx} className="tcdn-list-item">
-                      <div className="tcdn-list-thumb">{image.type==='video'?<MovieIcon sx={{ fontSize: 14, color: '#5c9eff' }} />:(image.type==='document' || image.type==='audio' || image.type==='binary' || image.type==='code')?<FileIcon size={18} extension={image.originalName?.split('.').pop()} mimeType={image.mimeType} />:<img src={image.cdnUrl + '?inline=1'} alt="" loading="lazy"/>}</div>
+                    <div key={image._id + '_' + idx} className="tcdn-list-item" onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setContextMenu({ x: e.clientX, y: e.clientY, type: "asset", target: image }) }}>
+                      <div className="tcdn-list-thumb">{image.type==='video'?<MovieIcon sx={{ fontSize: 14, color: '#5c9eff' }} />:(image.type==='document' || image.type==='audio' || image.type==='binary' || image.type==='code')?<FileIcon size={18} extension={image.originalName?.split('.').pop()} mimeType={image.mimeType} />:<img src={getInlineAssetUrl(image.cdnUrl)} alt="" loading="lazy"/>}</div>
                       <span className="tcdn-list-name" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                         {image.isTrashed && <span style={{ fontSize: '10px', background: '#fee2e2', color: '#ef4444', padding: '1px 4px', borderRadius: '4px', fontWeight: 700, flexShrink: 0 }}>TRASH</span>}
                         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{image.originalName}</span>
@@ -2317,7 +2687,7 @@ const DashboardView = () => {
                     </tr></thead>
                     <tbody>
                       {sortedFolders.map((folder, idx) => (
-                        <tr key={folder._id + '_' + idx} className="tcdn-table-row" onDoubleClick={()=>navigateToFolder(folder._id,folder.name)}>
+                        <tr key={folder._id + '_' + idx} className="tcdn-table-row" onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }} onDoubleClick={()=>navigateToFolder(folder._id,folder.name)}>
                           <td>
                             <div className="tcdn-table-name-cell">
                               <FolderIcon sx={{ fontSize: 16, color: '#2563eb' }} /> 
@@ -2349,10 +2719,10 @@ const DashboardView = () => {
                         </tr>
                       ))}
                       {sortedImages.map((image, idx) => (
-                        <tr key={image._id + '_' + idx} className="tcdn-table-row">
+                        <tr key={image._id + '_' + idx} className="tcdn-table-row" onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setContextMenu({ x: e.clientX, y: e.clientY, type: "asset", target: image }) }}>
                           <td>
                             <div className="tcdn-table-name-cell">
-                              {image.type==='video'?<MovieIcon sx={{ fontSize: 14, color: '#5c9eff' }} />:(image.type==='document' || image.type==='audio' || image.type==='binary' || image.type==='code')?<FileIcon size={16} extension={image.originalName?.split('.').pop()} mimeType={image.mimeType} />:<div className="tcdn-table-thumb"><img src={image.cdnUrl + '?inline=1'} alt=""/></div>}
+                              {image.type==='video'?<MovieIcon sx={{ fontSize: 14, color: '#5c9eff' }} />:(image.type==='document' || image.type==='audio' || image.type==='binary' || image.type==='code')?<FileIcon size={16} extension={image.originalName?.split('.').pop()} mimeType={image.mimeType} />:<div className="tcdn-table-thumb"><img src={getInlineAssetUrl(image.cdnUrl)} alt=""/></div>}
                               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                                 {image.isTrashed && <span style={{ fontSize: '10px', background: '#fee2e2', color: '#ef4444', padding: '1px 4px', borderRadius: '4px', fontWeight: 700, flexShrink: 0 }}>TRASH</span>}
                                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{image.originalName}</span>
@@ -2361,7 +2731,7 @@ const DashboardView = () => {
                           </td>
                           <td><span className={`tcdn-badge ${image.type}`}>{image.mimeType?.split('/')[1]?.toUpperCase()||'FILE'}</span></td>
                           <td>{formatSize(image.size)}</td><td>{formatDate(image.createdAt)}</td>
-                          <td><div className="tcdn-table-url"><span className="tcdn-url-truncate">{image.cdnUrl}</span><button className={`tcdn-copy-url ${copiedId===image._id?'copied':''}`} onClick={()=>copyUrl(image)}>{copiedId===image._id?<CheckIcon sx={{ fontSize: 10 }} />:<LinkIcon sx={{ fontSize: 10 }} />} Copy</button></div></td>
+                          <td><div className="tcdn-table-url"><span className="tcdn-url-truncate">{normalizeAssetUrl(image.cdnUrl)}</span><button className={`tcdn-copy-url ${copiedId===image._id?'copied':''}`} onClick={()=>copyUrl(image)}>{copiedId===image._id?<CheckIcon sx={{ fontSize: 10 }} />:<LinkIcon sx={{ fontSize: 10 }} />} Copy</button></div></td>
                           <td className="tcdn-table-actions">
                             <button className="tcdn-icon-btn" onClick={(e) => { e.stopPropagation(); openInNewTab(image) }} title="Open in new tab"><OpenInNewIcon sx={{ fontSize: 14 }} /></button>
                             <button className="tcdn-icon-btn" onClick={(e)=>{ e.stopPropagation(); openAsset(image)}} title="Preview"><VisibilityIcon sx={{ fontSize: 14 }} /></button>
@@ -2743,7 +3113,7 @@ const DashboardView = () => {
                 {modal.viewer.type==='image'&&<img src={modal.viewer.url} alt={modal.viewer.title} style={{maxWidth:'100%',maxHeight:'100%',objectFit:'contain'}}/>}
                 {modal.viewer.type==='video'&&<video src={modal.viewer.url} controls autoPlay style={{width:'100%',height:'100%'}}/>}
                 {modal.viewer.type==='audio'&&<audio src={modal.viewer.url} controls autoPlay style={{width:'100%',marginTop:'20px'}}/>}
-                {(modal.viewer.type==='pdf'||modal.viewer.type==='office')&&<iframe src={modal.viewer.url?.startsWith('blob:') ? `${modal.viewer.url}#toolbar=0` : `${modal.viewer.url}${modal.viewer.url?.includes('?') ? '&' : '?'}cb=${Date.now()}#toolbar=0`} style={{width:'100%',height:'100%',border:'none'}} title={modal.viewer.title}/>}
+                {(modal.viewer.type==='pdf'||modal.viewer.type==='office')&&<PDFViewer fileUrl={modal.viewer.url} />}
                 {modal.viewer.type==='text'&&<pre style={{margin:0,padding:'24px',color:'#1e293b',overflow:'auto',width:'100%',height:'100%',fontSize:'13px',fontFamily:'monospace',alignSelf:'flex-start',background:'#f8faff'}}>{modal.viewer.content}</pre>}
                 {modal.viewer.type==='code'&&(
                   <div style={{width:'100%',height:'100%',overflow:'auto',background:'#0f1829',display:'flex',flexDirection:'column'}}>
@@ -2783,7 +3153,73 @@ const DashboardView = () => {
             </div>
           </div>
         )}
+
+        {contextMenu && createPortal(
+          <div 
+            className="tcdn-ctx-menu" 
+            style={{ 
+              position: 'fixed', left: contextMenu.x, top: contextMenu.y, zIndex: 99999, 
+              background: '#fff', border: '1px solid #e2e8f0', borderRadius: '8px', 
+              boxShadow: '0 4px 12px rgba(0,0,0,0.1)', minWidth: '160px', padding: '4px' 
+            }}
+            onClick={(e) => e.stopPropagation()}
+            onContextMenu={(e) => e.preventDefault()}
+          >
+            {contextMenu.type === 'asset' && (() => {
+              const selectedItems = getContextAssetItems(contextMenu.target)
+              const selectedCount = selectedItems.length
+              return (
+                <>
+                  <button className="tcdn-ctx-item" onClick={() => {
+                    clipboardStore.setClipboard('copy', 'asset', selectedItems)
+                    setContextMenu(null)
+                    toast.success(selectedCount > 1 ? `Copied ${selectedCount} items to clipboard` : 'Copied to clipboard')
+                  }}>
+                    <ContentCopyIcon sx={{ fontSize: 13 }} /> {selectedCount > 1 ? `Copy ${selectedCount} Items` : 'Copy'}
+                  </button>
+                  <button className="tcdn-ctx-item" onClick={() => {
+                    clipboardStore.setClipboard('cut', 'asset', selectedItems)
+                    setContextMenu(null)
+                    toast.success(selectedCount > 1 ? `Cut ${selectedCount} items to clipboard` : 'Cut to clipboard')
+                  }}>
+                    <ContentCutIcon sx={{ fontSize: 13 }} /> {selectedCount > 1 ? `Cut ${selectedCount} Items` : 'Cut'}
+                  </button>
+                  <button className="tcdn-ctx-item danger" onClick={() => {
+                    setContextMenu(null)
+                    deleteContextAssets(selectedItems)
+                  }}>
+                    <DeleteIcon sx={{ fontSize: 13 }} /> {selectedCount > 1 ? `Delete ${selectedCount} Items` : 'Delete'}
+                  </button>
+                </>
+              );
+            })()}
+            
+            {contextMenu.type === 'empty' && (
+              <button 
+                className="tcdn-ctx-item" 
+                disabled={!clipboardStore.clipboard || !['copy', 'cut'].includes(clipboardStore.clipboard.action)}
+                onClick={() => {
+                  setContextMenu(null)
+                  handlePaste()
+                }}
+                style={{ opacity: (!clipboardStore.clipboard || !['copy', 'cut'].includes(clipboardStore.clipboard.action)) ? 0.5 : 1, cursor: (!clipboardStore.clipboard || !['copy', 'cut'].includes(clipboardStore.clipboard.action)) ? 'not-allowed' : 'pointer' }}
+              >
+                <FolderIcon sx={{ fontSize: 13 }} /> Paste
+              </button>
+            )}
+          </div>,
+          document.body
+        )}
       </div>
+
+      {selectionBox && (
+        <div className="tcdn-selection-box" style={{
+          left: Math.min(selectionBox.startX, selectionBox.currentX),
+          top: Math.min(selectionBox.startY, selectionBox.currentY),
+          width: Math.abs(selectionBox.startX - selectionBox.currentX),
+          height: Math.abs(selectionBox.startY - selectionBox.currentY)
+        }} />
+      )}
     </>
   )
 }

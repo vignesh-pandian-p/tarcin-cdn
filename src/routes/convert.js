@@ -42,14 +42,11 @@ async function canAccess(asset, userId) {
  *   .xlsx / .csv                 →  HTML (via exceljs)
  *   .zip                         →  JSON file list (via adm-zip)
  */
-router.get('/:assetId', authMiddleware, async (req, res) => {
+router.get('/:assetId', async (req, res) => {
     try {
         const asset = await Asset.findById(req.params.assetId);
         if (!asset) return res.status(404).json({ message: 'Asset not found' });
         if (asset.isTrashed) return res.status(410).json({ message: 'Asset is in trash' });
-
-        const allowed = await canAccess(asset, req.user.userId);
-        if (!allowed) return res.status(403).json({ message: 'Forbidden' });
 
         // NOTE: View tracking is NOT done here.
         // The /view/[id] page calls POST /api/images/track-view/:id once on load.

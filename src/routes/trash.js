@@ -92,6 +92,38 @@ router.get('/', authMiddleware, workspaceAuth('Viewer'), async (req, res) => {
             return !hasParent;
         });
 
+        // Add absolute paths
+        const pathCache = new Map();
+        async function getAbsolutePath(parentId) {
+            if (!parentId) return 'Root';
+            const pidStr = parentId.toString();
+            if (pathCache.has(pidStr)) return pathCache.get(pidStr);
+
+            const parent = await Folder.findById(parentId).lean();
+            if (!parent) {
+                pathCache.set(pidStr, 'Root / [Unknown]');
+                return 'Root / [Unknown]';
+            }
+            
+            const parentPath = await getAbsolutePath(parent.parentId);
+            const path = parentPath === 'Root' ? `Root / ${parent.name}` : `${parentPath} / ${parent.name}`;
+            
+            pathCache.set(pidStr, path);
+            return path;
+        }
+
+        for (const f of folders) {
+            f.absolutePath = await getAbsolutePath(f.parentId);
+        }
+        for (const img of images) {
+            img.absolutePath = await getAbsolutePath(img.folderId);
+        }
+
+        console.log("Trash response items:", {
+            folders: folders.map(f => ({ id: f._id, name: f.name, path: f.absolutePath })),
+            images: images.map(i => ({ id: i._id, name: i.originalName, path: i.absolutePath }))
+        });
+
         res.json({ folders, images });
     } catch (err) {
         console.error('List trash error:', err);
