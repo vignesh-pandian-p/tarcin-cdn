@@ -107,7 +107,7 @@ nextApp.prepare().then(async () => {
     // ── File type maps ──────────────────────────────────────────────────────────
     const Asset = require('./src/models/Asset');
 
-    const CODE_LANGS = { js:'JavaScript',ts:'TypeScript',jsx:'React JSX',tsx:'React TSX',py:'Python',java:'Java',c:'C',cpp:'C++',cs:'C#',go:'Go',rb:'Ruby',php:'PHP',swift:'Swift',kt:'Kotlin',rs:'Rust',r:'R',lua:'Lua',pl:'Perl',scala:'Scala',sql:'SQL',sh:'Shell',bash:'Bash',zsh:'Zsh',fish:'Fish',ps1:'PowerShell',bat:'Batch',cmd:'CMD',yml:'YAML',yaml:'YAML',toml:'TOML',ini:'INI',cfg:'Config',env:'Env',dockerfile:'Dockerfile',makefile:'Makefile',gradle:'Gradle',cmake:'CMake',tf:'Terraform',hcl:'HCL',dart:'Dart',vue:'Vue',svelte:'Svelte',html:'HTML',css:'CSS',scss:'SCSS',sass:'SASS',less:'LESS',xml:'XML',json:'JSON',md:'Markdown',mdx:'MDX',graphql:'GraphQL',proto:'Protobuf' };
+    const CODE_LANGS = { txt:'Plain Text',js:'JavaScript',ts:'TypeScript',jsx:'React JSX',tsx:'React TSX',py:'Python',java:'Java',c:'C',cpp:'C++',cs:'C#',go:'Go',rb:'Ruby',php:'PHP',swift:'Swift',kt:'Kotlin',rs:'Rust',r:'R',lua:'Lua',pl:'Perl',scala:'Scala',sql:'SQL',sh:'Shell',bash:'Bash',zsh:'Zsh',fish:'Fish',ps1:'PowerShell',bat:'Batch',cmd:'CMD',yml:'YAML',yaml:'YAML',toml:'TOML',ini:'INI',cfg:'Config',env:'Env',dockerfile:'Dockerfile',makefile:'Makefile',gradle:'Gradle',cmake:'CMake',tf:'Terraform',hcl:'HCL',dart:'Dart',vue:'Vue',svelte:'Svelte',html:'HTML',css:'CSS',scss:'SCSS',sass:'SASS',less:'LESS',xml:'XML',json:'JSON',md:'Markdown',mdx:'MDX',graphql:'GraphQL',proto:'Protobuf' };
     const BINARY_EXTS  = new Set(['exe','msi','dmg','apk','deb','rpm','bin','iso','dll','img','appimage','elf','so','dylib','pkg','cab','jar','war','ear','class']);
     const MODEL_3D_EXTS = new Set(['glb','gltf','obj','stl','blend','fbx','3ds','dae','ply']);
     const MODEL_VIEWABLE = new Set(['glb','gltf']); // model-viewer supports these natively
@@ -356,6 +356,11 @@ nextApp.prepare().then(async () => {
 
             res.setHeader('Content-Type', 'text/html; charset=utf-8');
             res.setHeader('Cache-Control', 'no-cache');
+            if (fileContent !== null) trackAssetViewAfterSuccessfulResponse(res, {
+                app: req.app,
+                userId,
+                filename,
+            });
             return res.send(buildPreviewPage(asset, rawUrl, downloadUrl, fileContent));
         } catch (err) {
             console.error('Preview error:', err);
@@ -493,7 +498,7 @@ nextApp.prepare().then(async () => {
         const isThumbnail = !!req.query.inline;
         const explicitView = req.query.view === '1';
         const isInternalRawWithoutView = !!req.query.raw && isInternalPlatform && !explicitView;
-        const shouldTrackCdnView = req.method === 'GET' && !isThumbnail && !isInternalRawWithoutView && isFirstChunk;
+        const shouldTrackCdnView = req.method === 'GET' && !isThumbnail && !isInternalRawWithoutView && (!isInternalPlatform || explicitView) && isFirstChunk;
         const cdnViewOptions = shouldTrackCdnView
             ? { trackView: true, eventId: explicitView ? String(req.query.ve || '') : undefined }
             : {};
@@ -592,6 +597,11 @@ nextApp.prepare().then(async () => {
             if (cachedBinary) {
                 res.setHeader('Content-Length', cachedBinary.length);
                 res.setHeader('X-Cache-Asset', 'HIT');
+                trackAssetViewAfterSuccessfulResponse(res, {
+                    app: req.app,
+                    userId,
+                    filename,
+                });
                 return res.send(cachedBinary);
             }
 
@@ -601,6 +611,11 @@ nextApp.prepare().then(async () => {
             const file = files[0];
             res.setHeader('Content-Length', file.length);
             res.setHeader('X-Cache-Asset', 'MISS');
+            trackAssetViewAfterSuccessfulResponse(res, {
+                app: req.app,
+                userId,
+                filename,
+            });
             
             const stream = bucket.openDownloadStreamByName(filename);
             const chunks = [];

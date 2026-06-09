@@ -40,7 +40,7 @@ async function trackAssetView({ app, assetId, userId, filename, eventId }) {
 
 function trackAssetViewAfterSuccessfulResponse(res, options) {
     res.once('finish', () => {
-        if ((res.statusCode >= 200 && res.statusCode < 400) || res.statusCode === 304) {
+        if (res.statusCode >= 200 && res.statusCode < 300) {
             trackAssetView(options).catch(err => console.error('[Analytics] View tracking error:', err));
         }
     });

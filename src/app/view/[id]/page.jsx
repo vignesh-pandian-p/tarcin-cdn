@@ -30,7 +30,6 @@ export default function ViewAssetPage() {
   const [error, setError] = useState('')
   const [viewer, setViewer] = useState(null)
   const viewEventId = useRef('')
-  const viewTracked = useRef(false)
 
   // Track view ONCE per mount — separate from the auth-dependent loader
   const getViewEventId = useCallback(() => {
@@ -39,12 +38,6 @@ export default function ViewAssetPage() {
     }
     return viewEventId.current
   }, [id])
-
-  const trackRenderedView = useCallback(() => {
-    if (!id || viewTracked.current) return
-    viewTracked.current = true
-    api.post(`/images/track-view/${id}`, { eventId: getViewEventId() }).catch(() => {})
-  }, [getViewEventId, id])
 
   useEffect(() => {
     if (!id) return
@@ -88,24 +81,21 @@ export default function ViewAssetPage() {
           setViewer({ type: 'converting', title: asset.originalName, content: isZip ? 'Reading archive...' : 'Converting document...', downloadUrl: getDownloadUrl(asset) })
           
           try {
-            const response = await fetch(`/api/convert/${asset._id}`, { headers: { 'Authorization': `Bearer ${authStore.token}` } })
+            const response = await fetch(`/api/convert/${asset._id}?view=1&ve=${encodeURIComponent(eventId)}`, { headers: authStore.token ? { 'Authorization': `Bearer ${authStore.token}` } : {} })
             if (!response.ok) throw new Error('Server error during conversion')
             const contentType = response.headers.get('content-type') || ''
             
             if (isZip) {
               const zipData = await response.json()
               setViewer({ type: 'zip', title: asset.originalName, zipData, downloadUrl: getDownloadUrl(asset) })
-              trackRenderedView()
             } else if (contentType.includes('application/pdf')) {
               const blob = await response.blob()
               const blobUrl = URL.createObjectURL(blob)
               setViewer({ type: 'pdf', url: blobUrl, title: asset.originalName, downloadUrl: getDownloadUrl(asset) })
-              trackRenderedView()
             } else if (contentType.includes('text/html')) {
               let htmlContent = await response.text()
               htmlContent = htmlContent.replace('</head>', '<style>.modal-head{display:none!important} .modal{max-width:none!important;border-radius:0!important;border:none!important;box-shadow:none!important;height:100vh!important;margin:0!important} body{padding:0!important;margin:0!important;background:transparent!important}</style></head>')
               setViewer({ type: 'html-doc', title: asset.originalName, content: htmlContent, downloadUrl: getDownloadUrl(asset) })
-              trackRenderedView()
             } else {
               throw new Error('Unexpected conversion format')
             }
@@ -123,7 +113,7 @@ export default function ViewAssetPage() {
     }
 
     loadAsset()
-  }, [id, authStore.token, getViewEventId, trackRenderedView])
+  }, [id, authStore.token, getViewEventId])
 
   useEffect(() => {
     if (viewer?.title) {

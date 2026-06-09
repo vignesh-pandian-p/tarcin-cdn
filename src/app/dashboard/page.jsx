@@ -119,10 +119,10 @@ const DEFAULT_ADVANCED_FILTERS = Object.freeze({
   contentQuery: '',
 })
 
-function addCdnViewParams(url, eventId, extra = {}) {
+function appendUrlParams(url, params = {}) {
   const [base, hash] = String(url || '').split('#')
-  const params = new URLSearchParams({ ...extra, view: '1', ve: eventId })
-  return `${base}${base.includes('?') ? '&' : '?'}${params.toString()}${hash ? `#${hash}` : ''}`
+  const search = new URLSearchParams(params)
+  return `${base}${base.includes('?') ? '&' : '?'}${search.toString()}${hash ? `#${hash}` : ''}`
 }
 
 function normalizeAssetUrl(url) {
@@ -1053,11 +1053,7 @@ const DashboardView = () => {
   const openAsset = async (asset) => {
     // Track access silently
     api.post(`/images/${asset._id}/access`).catch(()=>null);
-    const viewEventId = `${asset._id}-${Date.now()}-${Math.random().toString(36).slice(2)}`
-    const cdnViewUrl = (url, extra) => addCdnViewParams(normalizeAssetUrl(url), viewEventId, extra)
-    const trackConvertedPreview = () => {
-      api.post(`/images/track-view/${asset._id}`, { eventId: viewEventId }).catch(() => null)
-    }
+    const cdnPreviewUrl = (url, extra) => extra ? appendUrlParams(normalizeAssetUrl(url), extra) : normalizeAssetUrl(url)
 
     const ext = asset.originalName?.split('.').pop()?.toLowerCase() || ''
     const codeExts = new Set(['py','js','ts','jsx','tsx','java','c','cpp','cs','go','rb','php','swift','kt','rs','r','m','h','hpp','lua','pl','scala','sql','sh','bash','zsh','fish','ps1','bat','cmd','yml','yaml','toml','ini','cfg','env','dockerfile','makefile','gradle','cmake','tf','hcl','dart','vue','svelte','html','css','scss','sass','less','xml','json','md','mdx','graphql','proto','asm','s','vb','f90','jl'])
@@ -1073,7 +1069,7 @@ const DashboardView = () => {
     if (asset.type === 'code' || codeExts.has(ext)) {
       setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'code', title: asset.originalName, content: 'Loading...', downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext }, loading: true }))
       try {
-        const res = await fetch(cdnViewUrl(asset.cdnUrl, { raw: 'true' }))
+        const res = await fetch(cdnPreviewUrl(asset.cdnUrl, { raw: 'true' }))
         const text = await res.text()
         setModal(p => ({ ...p, viewer: { ...p.viewer, content: text }, loading: false }))
       } catch {
@@ -1081,13 +1077,13 @@ const DashboardView = () => {
       }
       return
     }
-    if (asset.type === 'image') return setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'image', url: cdnViewUrl(asset.cdnUrl), title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
-    if (asset.type === 'video') return setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'video', url: cdnViewUrl(asset.cdnUrl), title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
-    if (asset.type === 'audio') return setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'audio', url: cdnViewUrl(asset.cdnUrl), title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
-    if (asset.mimeType === 'application/pdf') return setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'pdf', url: cdnViewUrl(asset.cdnUrl, { raw: 'true' }), title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
+    if (asset.type === 'image') return setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'image', url: cdnPreviewUrl(asset.cdnUrl), title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
+    if (asset.type === 'video') return setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'video', url: cdnPreviewUrl(asset.cdnUrl), title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
+    if (asset.type === 'audio') return setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'audio', url: cdnPreviewUrl(asset.cdnUrl), title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
+    if (asset.mimeType === 'application/pdf') return setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'pdf', url: cdnPreviewUrl(asset.cdnUrl, { raw: 'true' }), title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
     if (asset.type === 'document' && textTypes.includes(asset.mimeType)) {
       setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'text', title: asset.originalName, content: 'Loading...', downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext }, loading: true }))
-      try { const res = await fetch(cdnViewUrl(asset.cdnUrl)); const text = await res.text(); setModal(p => ({ ...p, viewer: { ...p.viewer, content: text }, loading: false })) }
+      try { const res = await fetch(cdnPreviewUrl(asset.cdnUrl)); const text = await res.text(); setModal(p => ({ ...p, viewer: { ...p.viewer, content: text }, loading: false })) }
       catch { setModal(p => ({ ...p, viewer: { ...p.viewer, content: 'Error loading.' }, loading: false })) }
       return
     }
@@ -1102,19 +1098,16 @@ const DashboardView = () => {
         if (isZip) { 
             const zipData = await response.json(); 
             setModal(p => (p.viewer.isOpen && p.viewer.assetId === asset._id) ? { ...p, viewer: { ...p.viewer, type: 'zip', zipData } } : p)
-            trackConvertedPreview()
         }
         else if (contentType.includes('application/pdf')) { 
             const blob = await response.blob(); 
             const blobUrl = URL.createObjectURL(blob); 
             setModal(p => (p.viewer.isOpen && p.viewer.assetId === asset._id) ? { ...p, viewer: { ...p.viewer, type: 'pdf', url: blobUrl } } : p)
-            trackConvertedPreview()
         }
         else if (contentType.includes('text/html')) { 
             let htmlContent = await response.text(); 
             htmlContent = htmlContent.replace('</head>', '<style>.modal-head{display:none!important} .modal{max-width:none!important;border-radius:0!important;border:none!important;box-shadow:none!important;height:100vh!important;margin:0!important} body{padding:0!important;margin:0!important;background:transparent!important}</style></head>'); 
             setModal(p => (p.viewer.isOpen && p.viewer.assetId === asset._id) ? { ...p, viewer: { ...p.viewer, type: 'html-doc', content: htmlContent } } : p)
-            trackConvertedPreview()
         }
         else throw new Error('Unexpected response')
       } catch { 

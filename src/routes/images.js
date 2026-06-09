@@ -453,45 +453,16 @@ router.get('/all', authMiddleware, workspaceAuth('Viewer'), async (req, res) => 
     }
 });
 
-// POST /api/images/track-view/:id — Explicitly track a view (called by /view/[id] page)
+// POST /api/images/track-view/:id — Legacy no-op; analytics is tracked on successful asset delivery
 router.post('/track-view/:id', async (req, res) => {
-    try {
-        const asset = await Asset.findById(req.params.id);
-        if (!asset || asset.isTrashed) return res.status(404).json({ message: 'Not found' });
-
-        // Anyone who can access the asset can trigger a view count
-        const updatedAsset = await Asset.findByIdAndUpdate(
-            req.params.id,
-            { $inc: { views: 1 } },
-            { new: true }
-        );
-        if (updatedAsset) {
-            const room = updatedAsset.workspaceId
-                ? updatedAsset.workspaceId.toString()
-                : updatedAsset.userId.toString();
-            req.app.get('io')?.to(room).emit('ASSET_VIEWED', { _id: updatedAsset._id, views: updatedAsset.views });
-        }
-        res.json({ ok: true, views: updatedAsset.views });
-    } catch (err) {
-        res.status(500).json({ message: 'Server error' });
-    }
+    res.json({ ok: true });
 });
 
-// GET /api/images/asset/:id — Fetch a single asset by ID
-router.get('/asset/:id', authMiddleware, async (req, res) => {
+// GET /api/images/asset/:id — Fetch public metadata for the standalone viewer
+router.get('/asset/:id', async (req, res) => {
     try {
         const asset = await Asset.findById(req.params.id);
-        if (!asset) return res.status(404).json({ message: 'Asset not found' });
-        
-        if (asset.workspaceId) {
-            const workspace = await Workspace.findById(asset.workspaceId);
-            const member = workspace?.members.find(m => m.userId === req.user.userId);
-            if (!member || roleHierarchy[member.role] < roleHierarchy['Viewer']) {
-                return res.status(403).json({ message: 'Forbidden' });
-            }
-        } else if (asset.userId !== req.user.userId) {
-            return res.status(403).json({ message: 'Forbidden' });
-        }
+        if (!asset || asset.isTrashed) return res.status(404).json({ message: 'Asset not found' });
         res.json({ image: asset });
     } catch (err) {
         console.error('Fetch asset error:', err);
@@ -806,4 +777,3 @@ router.post('/:id/copy', authMiddleware, async (req, res) => {
 });
 
 module.exports = router;
-

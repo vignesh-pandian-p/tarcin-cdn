@@ -5,11 +5,10 @@ const libre = require('libreoffice-convert');
 const { promisify } = require('util');
 const mongoose = require('mongoose');
 const libreConvert = promisify(libre.convert);
-const authMiddleware = require('../middleware/auth');
 const Asset = require('../models/Asset');
-const Workspace = require('../models/Workspace');
 const { escapeHtml, spreadsheetFileToHtmlSections } = require('../utils/spreadsheetHtml');
 const { getCachedBinary, setCachedBinary } = require('../utils/redisCache');
+const { trackAssetViewAfterSuccessfulResponse } = require('../utils/analyticsTracker');
 
 // ── Ensure LibreOffice's program dir is in PATH so libreoffice-convert finds soffice ──
 const libreOfficeBin = process.env.LIBREOFFICE_PATH
@@ -22,16 +21,26 @@ if (!process.env.PATH.includes(libreOfficeBin)) {
 }
 
 const router = express.Router();
-const roleHierarchy = { 'Owner': 4, 'Admin': 3, 'Member': 2, 'Viewer': 1 };
 
-// Helper: check if user can access the asset
-async function canAccess(asset, userId) {
-    if (asset.workspaceId) {
-        const workspace = await Workspace.findById(asset.workspaceId);
-        const member = workspace?.members.find(m => m.userId === userId);
-        return !!(member && roleHierarchy[member.role] >= roleHierarchy['Viewer']);
+const authMiddleware = require('../middleware/auth');
+
+const optionalAuth = (req, res, next) => {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+        req.user = null;
+        return next();
     }
-    return asset.userId === userId;
+    authMiddleware(req, res, next);
+};
+
+function shouldTrackConversionRequest(req) {
+    const host = req.get('host') || '';
+    const referer = req.headers.referer || '';
+    const fetchSite = req.headers['sec-fetch-site'] || '';
+    const explicitView = req.query.view === '1';
+    const isInternalPlatform = fetchSite === 'same-origin' || (!!host && referer.includes(host));
+
+    return req.method === 'GET' && (!isInternalPlatform || explicitView);
 }
 
 /**
@@ -42,15 +51,24 @@ async function canAccess(asset, userId) {
  *   .xlsx / .csv                 →  HTML (via exceljs)
  *   .zip                         →  JSON file list (via adm-zip)
  */
-router.get('/:assetId', async (req, res) => {
+router.get('/:assetId', optionalAuth, async (req, res) => {
     try {
         const asset = await Asset.findById(req.params.assetId);
         if (!asset) return res.status(404).json({ message: 'Asset not found' });
         if (asset.isTrashed) return res.status(410).json({ message: 'Asset is in trash' });
 
-        // NOTE: View tracking is NOT done here.
-        // The /view/[id] page calls POST /api/images/track-view/:id once on load.
-        // The dashboard preview does NOT track views (it calls this endpoint but that's OK).
+        const mime = asset.mimeType;
+        const isOfficeDoc = [
+            'application/msword',
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'application/vnd.ms-powerpoint',
+            'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        ].includes(mime);
+        const analyticsOptions = shouldTrackConversionRequest(req)
+            ? { app: req.app, assetId: asset._id, eventId: String(req.query.ve || '') }
+            : null;
+
+        // NOTE: Analytics is attached to successful conversion responses only.
 
         const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'assets' });
         const files = await bucket.find({ filename: asset.filename }).toArray();
@@ -67,17 +85,14 @@ router.get('/:assetId', async (req, res) => {
             stream.on('end', () => resolve(Buffer.concat(chunks)));
         });
 
-        const mime = asset.mimeType;
+
 
         // ──────────────────────────────────────────────
         // 1. DOCX / DOC / PPTX / PPT  →  PDF
         // ──────────────────────────────────────────────
-        const isOfficeDoc = [
-            'application/msword',
-            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-            'application/vnd.ms-powerpoint',
-            'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-        ].includes(mime);
+
+
+
 
         if (isOfficeDoc) {
             try {
@@ -95,6 +110,7 @@ router.get('/:assetId', async (req, res) => {
                 res.set('Content-Type', 'application/pdf');
                 res.set('Content-Disposition', `inline; filename="${encodeURIComponent(asset.originalName)}.pdf"`);
                 res.set('Cache-Control', 'public, max-age=2592000');
+                if (analyticsOptions) trackAssetViewAfterSuccessfulResponse(res, analyticsOptions);
                 return res.end(pdfBuf);
             } catch (err) {
                 console.error('[convert] LibreOffice error:', err.message);
@@ -178,6 +194,7 @@ router.get('/:assetId', async (req, res) => {
                 res.set('Content-Type', 'text/html; charset=utf-8');
                 res.set('Content-Disposition', 'inline');
                 res.set('Cache-Control', 'no-cache');
+                if (analyticsOptions) trackAssetViewAfterSuccessfulResponse(res, analyticsOptions);
                 return res.send(fullHtml);
             } catch (err) {
                 console.error('[convert] Spreadsheet error:', err.message);
@@ -202,6 +219,7 @@ router.get('/:assetId', async (req, res) => {
                     date: e.header.time ? new Date(e.header.time).toISOString() : null,
                 }));
 
+                if (analyticsOptions) trackAssetViewAfterSuccessfulResponse(res, analyticsOptions);
                 return res.json({
                     filename: asset.originalName,
                     totalEntries: entries.length,
