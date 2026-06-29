@@ -169,7 +169,7 @@ router.get('/', authMiddleware, workspaceAuth('Viewer'), cacheMiddleware(300, (r
             filter.workspaceId = null;
         }
 
-        const folders = await Folder.find(filter).sort({ name: 1 });
+        const folders = await Folder.find(filter).sort({ name: 1 }).lean();
 
         res.json({ folders });
     } catch (err) {
@@ -181,7 +181,7 @@ router.get('/', authMiddleware, workspaceAuth('Viewer'), cacheMiddleware(300, (r
 // GET /api/folders/:id — Get single folder info
 router.get('/:id', authMiddleware, async (req, res) => {
     try {
-        const folder = await Folder.findOne({ _id: req.params.id, userId: req.user.userId });
+        const folder = await Folder.findOne({ _id: req.params.id, userId: req.user.userId }).lean();
         if (!folder) return res.status(404).json({ message: 'Folder not found' });
         res.json({ folder });
     } catch (err) {

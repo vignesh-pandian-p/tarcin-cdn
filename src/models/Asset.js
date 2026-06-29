@@ -59,7 +59,8 @@ const assetSchema = new mongoose.Schema({
     },
 }, { timestamps: true });
 
-assetSchema.index({ userId: 1, folderId: 1, createdAt: -1 });
+assetSchema.index({ userId: 1, folderId: 1, isTrashed: 1, createdAt: -1 });
+assetSchema.index({ workspaceId: 1, folderId: 1, isTrashed: 1, createdAt: -1 });
 assetSchema.index({ userId: 1, lastAccessedAt: -1 });
 
 module.exports = mongoose.models.Asset || mongoose.model('Asset', assetSchema);

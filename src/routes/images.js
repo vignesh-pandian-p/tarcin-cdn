@@ -384,7 +384,7 @@ router.get('/', authMiddleware, workspaceAuth('Viewer'), cacheMiddleware(300, (r
             filter.workspaceId = null;
         }
         
-        let query = Asset.find(filter).sort(recent ? { lastAccessedAt: -1 } : { createdAt: -1 });
+        let query = Asset.find(filter).sort(recent ? { lastAccessedAt: -1 } : { createdAt: -1 }).lean();
         if (recent) {
             query = query.limit(100);
         }
@@ -445,7 +445,7 @@ router.get('/all', authMiddleware, workspaceAuth('Viewer'), async (req, res) => 
         // NOTE: No folderId filter — this returns ALL files in ALL folders
         const assets = await Asset.find(filter)
             .populate('folderId', 'name')   // include folder name for display
-            .sort({ views: -1, createdAt: -1 });
+            .sort({ views: -1, createdAt: -1 }).lean();
         res.json({ images: assets });
     } catch (err) {
         console.error('Fetch all assets error:', err);
@@ -461,7 +461,7 @@ router.post('/track-view/:id', async (req, res) => {
 // GET /api/images/asset/:id — Fetch public metadata for the standalone viewer
 router.get('/asset/:id', async (req, res) => {
     try {
-        const asset = await Asset.findById(req.params.id);
+        const asset = await Asset.findById(req.params.id).lean();
         if (!asset || asset.isTrashed) return res.status(404).json({ message: 'Asset not found' });
         res.json({ image: asset });
     } catch (err) {
@@ -599,13 +599,11 @@ router.post('/copy-batch', authMiddleware, async (req, res) => {
         let totalSizeToAdd = 0;
         const validAssets = [];
 
-        for (const id of assetIds) {
-            const originalAsset = await Asset.findOne({ _id: id });
-            if (!originalAsset) continue;
-
+        const fetchedAssets = await Asset.find({ _id: { $in: assetIds } }).lean();
+        for (const originalAsset of fetchedAssets) {
             if (originalAsset.workspaceId) {
-                const workspace = await Workspace.findById(originalAsset.workspaceId);
-                const member = workspace?.members.find(m => m.userId === req.user.userId);
+                const workspace = await Workspace.findById(originalAsset.workspaceId).lean();
+                const member = workspace?.members?.find(m => m.userId === req.user.userId);
                 if (!member || roleHierarchy[member.role] < roleHierarchy['Viewer']) continue;
             } else if (originalAsset.userId !== req.user.userId) {
                 continue;
@@ -618,7 +616,7 @@ router.post('/copy-batch', authMiddleware, async (req, res) => {
             if (origFolderStr === reqFolderStr && origWorkspaceStr === reqWorkspaceStr) continue;
 
             validAssets.push(originalAsset);
-            totalSizeToAdd += originalAsset.size;
+            totalSizeToAdd += originalAsset.size || 0;
         }
 
         if (validAssets.length === 0) {

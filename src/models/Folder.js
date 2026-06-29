@@ -31,6 +31,7 @@ const folderSchema = new mongoose.Schema({
     },
 }, { timestamps: true });
 
-folderSchema.index({ userId: 1, parentId: 1 });
+folderSchema.index({ userId: 1, parentId: 1, isTrashed: 1, name: 1 });
+folderSchema.index({ workspaceId: 1, parentId: 1, isTrashed: 1, name: 1 });
 
 module.exports = mongoose.models.Folder || mongoose.model('Folder', folderSchema);

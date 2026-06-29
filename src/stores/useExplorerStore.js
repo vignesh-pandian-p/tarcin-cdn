@@ -137,10 +137,11 @@ export const useExplorerStore = create((set, get) => ({
                 api.get('/images', { params }),
             ])
             if (get().activeRequestId !== requestId) return
-            set({ folders: fRes.data.folders, images: iRes.data.images })
+            set({ folders: fRes.data.folders || [], images: iRes.data.images || [], loading: false })
         } catch (err) {
-            if (get().activeRequestId !== requestId) return
-            set({ error: 'Failed to load contents' })
+            if (get().activeRequestId === requestId) {
+                set({ error: 'Failed to load contents', loading: false })
+            }
             console.error(err)
         } finally {
             if (get().activeRequestId === requestId) {

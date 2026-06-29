@@ -54,10 +54,8 @@ export default function LoginPage() {
       }
 
       setAuth(data.token, data.user)
-localStorage.setItem('cdn_token', data.token)
-
-toast.success("Login successful")
-router.push('/dashboard') 
+      toast.success("Login successful")
+      router.push('/dashboard') 
     } catch (err) {
       const msg = err.response?.data?.message || 'Login failed. Please try again.'
       setError(msg)

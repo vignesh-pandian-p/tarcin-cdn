@@ -23,11 +23,13 @@ api.interceptors.response.use(
     (response) => response,
     (error) => {
         if (error.response?.status === 401) {
-            // Clear stale token and redirect to login
+            // Clear stale token and redirect to login only if a token was present and we are not already on login page
             if (typeof window !== 'undefined') {
                 const isLoginPage = window.location.pathname.startsWith('/login')
-                if (!isLoginPage) {
+                const hasToken = !!localStorage.getItem('cdn_token')
+                if (!isLoginPage && hasToken) {
                     localStorage.removeItem('cdn_token')
+                    localStorage.removeItem('cdn_user')
                     window.location.href = '/login'
                 }
             }
