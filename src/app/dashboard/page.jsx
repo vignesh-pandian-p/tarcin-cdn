@@ -496,6 +496,7 @@ const DashboardView = () => {
   const fileInputRef = useRef(null)
   const folderInputRef = useRef(null)
   const skipNextPathResolveRef = useRef(false)
+  const prevHasAdvancedSearchRef = useRef(false)
   const [isDragging, setIsDragging] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [storageModal, setStorageModal] = useState({ isOpen: false, amountMB: 100, reason: '' })
@@ -1215,6 +1216,10 @@ const DashboardView = () => {
   useEffect(() => {
     if (!isExplorerView) return
 
+    if (!hasAdvancedSearch && !prevHasAdvancedSearchRef.current) {
+      return
+    }
+
     const timer = setTimeout(() => {
       const fetchPayload = {
         query: searchQuery,
@@ -1226,6 +1231,7 @@ const DashboardView = () => {
       }
 
       explorerStore.fetchContents(fetchPayload);
+      prevHasAdvancedSearchRef.current = hasAdvancedSearch;
 
       // Save to history if valid search
       if (searchQuery.trim()) {
@@ -1237,7 +1243,7 @@ const DashboardView = () => {
       }
     }, 300)
     return () => clearTimeout(timer)
-  }, [searchQuery, advancedFilters, favourites, isExplorerView])
+  }, [searchQuery, advancedFilters, favourites, isExplorerView, hasAdvancedSearch])
 
   // Load analytics data eagerly so stats are always available (top-10 checks, badges, etc.)
   useEffect(() => {
