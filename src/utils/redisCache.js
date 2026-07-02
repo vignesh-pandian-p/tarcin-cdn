@@ -12,6 +12,7 @@ try {
     redisClient = new Redis(redisUrl, {
         maxRetriesPerRequest: 1, // Don't retry heavily
         connectTimeout: 2000,
+        commandTimeout: 2000, // Reject commands after 2 seconds if Redis hangs/is unresponsive
         enableOfflineQueue: false, // Drop commands if Redis is offline (fallback to DB immediately)
         retryStrategy: (times) => {
             // Reconnect after 3 seconds if disconnected
@@ -35,6 +36,17 @@ try {
 }
 
 /**
+ * Handle cache errors by suspending cache operations temporarily until reconnection.
+ * @param {Error} err 
+ */
+function handleCacheError(err) {
+    if (isRedisConnected) {
+        console.warn(`WARN: Redis command failed: ${err.message}. Suspending cache operations to fallback to MongoDB.`);
+        isRedisConnected = false;
+    }
+}
+
+/**
  * Get a parsed JSON value from Redis.
  * @param {string} key 
  * @returns {Promise<any>} The parsed object, or null if cache miss or Redis is down.
@@ -48,6 +60,7 @@ async function getCached(key) {
     } catch (err) {
         // Log locally, but do not throw. Graceful fallback.
         console.error(`Redis GET error for key ${key}:`, err.message);
+        handleCacheError(err);
         return null;
     }
 }
@@ -64,6 +77,7 @@ async function setCached(key, value, ttlSeconds = 300) {
         await redisClient.setex(key, ttlSeconds, JSON.stringify(value));
     } catch (err) {
         console.error(`Redis SET error for key ${key}:`, err.message);
+        handleCacheError(err);
     }
 }
 
@@ -81,6 +95,7 @@ async function invalidateCached(keys) {
         }
     } catch (err) {
         console.error(`Redis DEL error:`, err.message);
+        handleCacheError(err);
     }
 }
 
@@ -97,6 +112,7 @@ async function trackKeyInSet(setName, key, setTtlSeconds = 3600) {
         await redisClient.expire(setName, setTtlSeconds);
     } catch (err) {
         console.error(`Redis SADD error for set ${setName}:`, err.message);
+        handleCacheError(err);
     }
 }
 
@@ -114,6 +130,7 @@ async function invalidateSet(setName) {
         await redisClient.del(setName);
     } catch (err) {
         console.error(`Redis invalidateSet error for set ${setName}:`, err.message);
+        handleCacheError(err);
     }
 }
 
@@ -133,6 +150,7 @@ async function getCachedBinary(key) {
         return data;
     } catch (err) {
         console.error(`Redis getBuffer error for key ${key}:`, err.message);
+        handleCacheError(err);
         return null;
     }
 }
@@ -149,6 +167,7 @@ async function setCachedBinary(key, buffer, ttlSeconds = 2592000) {
         await redisClient.setex(key, ttlSeconds, buffer);
     } catch (err) {
         console.error(`Redis setBuffer error for key ${key}:`, err.message);
+        handleCacheError(err);
     }
 }
 
