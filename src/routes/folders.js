@@ -169,7 +169,10 @@ router.get('/', authMiddleware, workspaceAuth('Viewer'), cacheMiddleware(300, (r
             filter.workspaceId = null;
         }
 
-        const folders = await Folder.find(filter).sort({ name: 1 }).lean();
+        const folders = await Folder.find(filter)
+            .sort({ name: 1 })
+            .collation({ locale: 'en', numericOrdering: true, strength: 2 })
+            .lean();
 
         res.json({ folders });
     } catch (err) {

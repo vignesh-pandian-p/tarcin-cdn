@@ -134,7 +134,9 @@ router.get(/^\/folders\/?(.*)$/, authMiddleware, async (req, res) => {
             ...contextFilter({ userId: req.user.userId, workspaceId }),
             parentId: folderId,
             isTrashed: { $ne: true },
-        }).sort({ name: 1 });
+        })
+            .sort({ name: 1 })
+            .collation({ locale: 'en', numericOrdering: true, strength: 2 });
         const images = await Asset.find(filter).sort({ createdAt: -1 });
 
         res.json({ folder, folders, images });

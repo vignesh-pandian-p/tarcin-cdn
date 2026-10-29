@@ -104,6 +104,7 @@ import toast from 'react-hot-toast'
 import api from '../../api/axios'
 import { initiateSocketConnection, disconnectSocket, joinRoom, leaveRoom } from '../../api/socket'
 import { API_BASE_URL } from '../../config/env'
+import { compareNaturalValues } from '../../utils/naturalSort'
 
 const PDFViewer = dynamic(() => import('../../components/PDFViewer'), {
   ssr: false,
@@ -584,10 +585,20 @@ const DashboardView = () => {
 
   const sortItems = useCallback((arr, key) => [...arr].sort((a, b) => {
     let va, vb
-    if (key === 'name') { va = (a.name || a.originalName || '').toLowerCase(); vb = (b.name || b.originalName || '').toLowerCase() }
+    if (key === 'name') {
+      va = a.name || a.originalName || ''
+      vb = b.name || b.originalName || ''
+      const comparison = compareNaturalValues(va, vb)
+      return sortDir === 'asc' ? comparison : -comparison
+    }
     else if (key === 'date') { va = new Date(a.createdAt); vb = new Date(b.createdAt) }
     else if (key === 'size') { va = a.size || 0; vb = b.size || 0 }
-    else if (key === 'type') { va = (a.mimeType || 'folder').toLowerCase(); vb = (b.mimeType || 'folder').toLowerCase() }
+    else if (key === 'type') {
+      va = a.mimeType || 'folder'
+      vb = b.mimeType || 'folder'
+      const comparison = compareNaturalValues(va, vb)
+      return sortDir === 'asc' ? comparison : -comparison
+    }
     if (va < vb) return sortDir === 'asc' ? -1 : 1
     if (va > vb) return sortDir === 'asc' ? 1 : -1
     return 0

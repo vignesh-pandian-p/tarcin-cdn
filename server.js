@@ -9,13 +9,9 @@ const mongoose = require('mongoose');
 const cors = require('cors');
 const path = require('path');
 const fs = require('fs');
-const AdmZip = require('adm-zip');
-const libre = require('libreoffice-convert');
-const { promisify } = require('util');
-const libreConvert = promisify(libre.convert);
 const http = require('http');
 const { Server } = require('socket.io');
-const { escapeHtml, spreadsheetFileToHtmlSections } = require('./src/utils/spreadsheetHtml');
+const { escapeHtml } = require('./src/utils/spreadsheetHtml');
 const { getCachedBinary, setCachedBinary, getCached, setCached } = require('./src/utils/redisCache');
 const { trackAssetViewAfterSuccessfulResponse } = require('./src/utils/analyticsTracker');
 

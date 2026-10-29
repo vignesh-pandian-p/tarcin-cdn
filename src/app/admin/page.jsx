@@ -23,6 +23,7 @@ import { useAuthStore } from '../../stores/useAuthStore'
 import { useConfirmStore } from '../../stores/useConfirmStore'
 import api from '../../api/axios'
 import toast from 'react-hot-toast'
+import { compareNaturalValues } from '../../utils/naturalSort'
 
 
 import { initiateSocketConnection, disconnectSocket } from '../../api/socket'
@@ -45,11 +46,11 @@ export default function AdminView() {
   const [logUserFilter, setLogUserFilter] = useState('all')
   const LOGS_PER_PAGE = 10
   const logActionOptions = useMemo(() => (
-    [...new Set(logs.map(log => log.action).filter(Boolean))].sort((a, b) => a.localeCompare(b))
+    [...new Set(logs.map(log => log.action).filter(Boolean))].sort(compareNaturalValues)
   ), [logs])
   const logUserOptions = useMemo(() => (
     [...new Map(logs.filter(log => log.userId).map(log => [log.userId, log.username || log.userId])).entries()]
-      .sort((a, b) => a[1].localeCompare(b[1]))
+      .sort((a, b) => compareNaturalValues(a[1], b[1]))
   ), [logs])
   const filteredLogs = useMemo(() => logs.filter(log => {
     if (logActionFilter !== 'all' && log.action !== logActionFilter) return false

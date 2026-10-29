@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import api from '../api/axios'
 import { useAuthStore } from './useAuthStore'
 import { useWorkspaceStore } from './useWorkspaceStore'
+import { compareNaturalValues } from '../utils/naturalSort'
 
 export const useExplorerStore = create((set, get) => ({
     // Current location
@@ -278,7 +279,7 @@ export const useExplorerStore = create((set, get) => ({
                 if (payloadParentId === currentIdStr) {
                     set(state => {
                         if (state.folders.find(f => f._id === payload._id)) return state;
-                        const newFolders = [...state.folders, payload].sort((a,b) => (a.name||'').localeCompare(b.name||''));
+                        const newFolders = [...state.folders, payload].sort((a, b) => compareNaturalValues(a.name, b.name));
                         return { folders: newFolders }
                     });
                 }
@@ -292,9 +293,9 @@ export const useExplorerStore = create((set, get) => ({
                 set(state => {
                     if (payloadParentId === currentIdStr) {
                         if (state.folders.find(f => f._id === payload._id)) {
-                            return { folders: state.folders.map(f => f._id === payload._id ? payload : f).sort((a,b) => (a.name||'').localeCompare(b.name||'')) };
+                            return { folders: state.folders.map(f => f._id === payload._id ? payload : f).sort((a, b) => compareNaturalValues(a.name, b.name)) };
                         }
-                        return { folders: [...state.folders, payload].sort((a,b) => (a.name||'').localeCompare(b.name||'')) };
+                        return { folders: [...state.folders, payload].sort((a, b) => compareNaturalValues(a.name, b.name)) };
                     } else {
                         return { folders: state.folders.filter(f => f._id !== payload._id) };
                     }
