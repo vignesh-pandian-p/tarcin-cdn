@@ -404,7 +404,8 @@ nextApp.prepare().then(async () => {
         res.setHeader('Access-Control-Allow-Origin', '*');
 
         if (asset) {
-            const etag = `"${asset._id.toString()}"`;
+            const assetVersion = asset.updatedAt ? new Date(asset.updatedAt).getTime() : '';
+            const etag = assetVersion ? `"${asset._id.toString()}-${assetVersion}"` : `"${asset._id.toString()}"`;
             res.setHeader('ETag', etag);
 
             if (req.headers['if-none-match'] === etag) {
@@ -510,24 +511,35 @@ nextApp.prepare().then(async () => {
         const isDocument = dest === 'document';
         const isNavigate = mode === 'navigate';
         
-        const ext = path.extname(filename).toLowerCase().slice(1);
+        const fileExt = path.extname(filename).toLowerCase().slice(1);
         
         const isTopLevelNavigation = (isNavigate || isDocument || expectsHtml) && dest !== 'iframe';
+        let cachedAsset = null;
+        if (isTopLevelNavigation) {
+            try {
+                const cacheKeyMeta = `cache:asset_meta:${userId}:${filename}`;
+                cachedAsset = await getCached(cacheKeyMeta);
+                if (!cachedAsset) {
+                    cachedAsset = await Asset.findOne({ userId, filename });
+                    if (cachedAsset) setCached(cacheKeyMeta, cachedAsset, 2592000);
+                }
+            } catch (err) {}
+        }
+        const originalExt = cachedAsset?.originalName ? path.extname(cachedAsset.originalName).toLowerCase().slice(1) : '';
+        let ext = originalExt || fileExt;
+        if (cachedAsset?.mimeType) {
+            if (cachedAsset.mimeType === 'application/pdf') ext = 'pdf';
+            else if (cachedAsset.mimeType === 'video/mp4') ext = 'mp4';
+            else if (cachedAsset.mimeType === 'video/webm') ext = 'webm';
+            else if (cachedAsset.mimeType === 'audio/mpeg') ext = 'mp3';
+            else if (cachedAsset.mimeType === 'audio/wav') ext = 'wav';
+            else if (cachedAsset.mimeType.startsWith('image/') && !['png','jpg','jpeg','gif','webp','svg','avif','ico'].includes(ext)) ext = 'png';
+        }
         const isNativeMedia = ['png','jpg','jpeg','gif','webp','svg','avif','ico','mp4','webm','mp3','wav','ogg','pdf'].includes(ext);
 
         if (isTopLevelNavigation && isNativeMedia) {
             const escapeHtml = (unsafe) => (unsafe||'').toString().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
-            let displayName = filename;
-            try {
-                const cacheKeyMeta = `cache:asset_meta:${userId}:${filename}`;
-                let asset = await getCached(cacheKeyMeta);
-                if (!asset) {
-                    asset = await Asset.findOne({ userId, filename });
-                    if (asset) setCached(cacheKeyMeta, asset, 2592000);
-                }
-                if (asset && asset.originalName) displayName = asset.originalName;
-            } catch (err) {}
-
+            const displayName = cachedAsset?.originalName || filename;
             const viewEventId = `${userId}:${filename}:${Date.now()}:${Math.random().toString(36).slice(2)}`;
             const rawUrl = `${req.protocol}://${req.get('host')}/cdn/${userId}/${filename}?raw=true&view=1&ve=${encodeURIComponent(viewEventId)}`;
             const downloadUrl = `/api/download/${userId}/${filename}`;
@@ -556,11 +568,12 @@ nextApp.prepare().then(async () => {
         }
 
         const isMediaDest = ['image', 'video', 'audio', 'script', 'style', 'font', 'track'].includes(dest);
-        const isMediaExt = ['png','jpg','jpeg','gif','webp','svg','avif','ico','mp4','webm','mp3','wav','ogg','css','js','woff','woff2','ttf','eot'].includes(ext);
-        const isBinaryExt = BINARY_EXTS.has(ext);
+        const isMediaExt = ['png','jpg','jpeg','gif','webp','svg','avif','ico','mp4','webm','mp3','wav','ogg','css','js','woff','woff2','ttf','eot'].includes(fileExt);
+        const isBinaryExt = BINARY_EXTS.has(fileExt);
+        const isFileNativeMedia = ['png','jpg','jpeg','gif','webp','svg','avif','ico','mp4','webm','mp3','wav','ogg','pdf'].includes(fileExt);
 
         // All remaining cases: stream directly from GridFS and track successful real views.
-        if (isBinaryExt || isNativeMedia || dest === 'iframe' || isMediaExt || isMediaDest) {
+        if (isBinaryExt || isNativeMedia || isFileNativeMedia || dest === 'iframe' || isMediaExt || isMediaDest) {
             return streamFromGridFS(req, res, filename, null, userId, cdnViewOptions);
         }
 

@@ -4,6 +4,11 @@ const authMiddleware = require('../middleware/auth');
 const Asset = require('../models/Asset');
 const Folder = require('../models/Folder');
 const Workspace = require('../models/Workspace');
+const {
+    assetUploadMiddleware,
+    cleanupUploadedGridFS,
+    replaceAssetContent,
+} = require('../utils/assetReplace');
 
 const router = express.Router();
 const roleHierarchy = { Owner: 4, Admin: 3, Member: 2, Viewer: 1 };
@@ -186,6 +191,41 @@ router.patch(/^\/assets\/(.*)$/, authMiddleware, async (req, res) => {
         io.to(room).emit('ASSET_UPDATED', asset);
     } catch (err) {
         res.status(err.status || 500).json({ message: err.message, matches: err.matches });
+    }
+});
+
+// PUT /api/by-path/assets/:folder/path/file.ext — Replace file content by path while keeping cdnUrl constant.
+router.put(/^\/assets\/(.*)$/, authMiddleware, assetUploadMiddleware, async (req, res) => {
+    try {
+        const workspaceId = await ensureWorkspaceRole(
+            req.body?.workspaceId || req.query.workspaceId,
+            req.user.userId,
+            'Member'
+        );
+        const { asset, folder } = await findAssetByPath({
+            rawPath: req.params[0],
+            userId: req.user.userId,
+            workspaceId,
+        });
+
+        const updatedAsset = await replaceAssetContent({
+            asset,
+            file: req.file,
+            actorUser: req.user,
+            requestedOriginalName: req.body?.originalName,
+            req,
+        });
+
+        res.json({
+            message: 'Asset updated successfully',
+            asset: updatedAsset,
+            image: updatedAsset,
+            folder,
+            ...assetUrls(updatedAsset),
+        });
+    } catch (err) {
+        await cleanupUploadedGridFS(req.file);
+        res.status(err.status || 500).json({ message: err.message || 'Replace failed', matches: err.matches });
     }
 });
 

@@ -1,6 +1,5 @@
 const express = require('express');
 const mongoose = require('mongoose');
-const multer = require('multer');
 const path = require('path');
 const authMiddleware = require('../middleware/auth');
 const Asset = require('../models/Asset');
@@ -8,8 +7,14 @@ const User = require('../models/User');
 const { updateUserUsage } = require('../utils/quotaHelper');
 const workspaceAuth = require('../middleware/workspaceAuth');
 const Workspace = require('../models/Workspace');
-const gridfsStorage = require('../utils/gridfsStorage');
+
 const { deleteGridFSFile } = require('../utils/gridfsHelper');
+const {
+    assetUploadMiddleware,
+    detectAssetType,
+    cleanupUploadedGridFS,
+    replaceAssetContent,
+} = require('../utils/assetReplace');
 
 const roleHierarchy = { 'Owner': 4, 'Admin': 3, 'Member': 2, 'Viewer': 1 };
 const TEXT_SEARCHABLE_MIME_TYPES = new Set([
@@ -70,129 +75,7 @@ async function assetContainsText(asset, needle) {
     }
 }
 
-// GridFS storage — streams directly into MongoDB
-const storage = gridfsStorage;
-
-const fileFilter = (req, file, cb) => {
-    const allowedImages = [
-        'image/jpeg', 
-        'image/png', 
-        'image/gif', 
-        'image/webp', 
-        'image/svg+xml', 
-        'image/bmp', 
-        'image/tiff', 
-        'image/x-icon', 
-        'image/heic', 
-        'image/heif'
-    ];
-    const allowedVideos = [
-        'video/mp4', 
-        'video/webm', 
-        'video/quicktime', 
-        'video/x-msvideo', 
-        'video/x-ms-wmv', 
-        'video/x-flv', 
-        'video/x-matroska', 
-        'video/3gpp', 
-        'video/mpeg'
-    ];
-    const allowedDocs = [
-        'application/pdf',
-        'application/msword',
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        'application/vnd.ms-excel',
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'application/vnd.ms-powerpoint',
-        'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-        'text/plain',
-        'text/csv',
-        'text/html',
-        'application/json',
-        'application/xml',
-        'application/zip',
-        'application/x-zip-compressed',
-        'application/vnd.rar',
-        'application/x-rar-compressed',
-        'application/x-7z-compressed',
-        'application/x-tar',
-        'application/gzip',
-        'application/x-gzip',
-        // Executables & installers
-        'application/x-msdownload',           // .exe, .dll
-        'application/x-msdos-program',        // .exe (alt)
-        'application/octet-stream',           // generic binary (.exe, .bin, .img, .iso)
-        'application/vnd.microsoft.portable-executable', // .exe (PE format)
-        'application/x-msi',                  // .msi
-        'application/x-ms-installer',         // .msi (alt)
-        'application/x-debian-package',       // .deb
-        'application/vnd.debian.binary-package', // .deb (alt)
-        'application/x-rpm',                  // .rpm
-        'application/x-apple-diskimage',      // .dmg
-        'application/vnd.android.package-archive', // .apk
-        'application/x-sh',                   // .sh shell scripts
-        'application/x-executable',           // generic executable
-        'application/x-elf',                  // Linux ELF binary
-        'application/x-iso9660-image',        // .iso
-    ];
-    
-    const allowedAudio = [
-        'audio/mpeg',
-        'audio/wav',
-        'audio/ogg',
-        'audio/aac',
-        'audio/x-wav',
-        'audio/x-m4a',
-        'audio/mp4',
-        'audio/webm',
-        'audio/flac'
-    ];
-    
-    // Allow images, videos, audio, and all application/* and text/* types
-    // This covers documents, executables, code files, etc.
-    if (
-        file.mimetype.startsWith('image/') ||
-        file.mimetype.startsWith('video/') ||
-        file.mimetype.startsWith('audio/') ||
-        file.mimetype.startsWith('application/') ||
-        file.mimetype.startsWith('text/') ||
-        file.mimetype.startsWith('font/')
-    ) {
-        cb(null, true);
-    } else {
-        // Also allow by extension for files browsers report as octet-stream
-        const ext = require('path').extname(file.originalname).toLowerCase();
-        const allowedExts = new Set([
-            '.exe','.msi','.dmg','.apk','.deb','.rpm','.sh','.bin','.iso','.dll','.img','.appimage',
-            '.py','.js','.ts','.jsx','.tsx','.java','.c','.cpp','.cs','.go','.rb','.php',
-            '.swift','.kt','.rs','.r','.m','.h','.hpp','.lua','.pl','.scala','.sql',
-            '.yml','.yaml','.toml','.ini','.cfg','.env','.dockerfile','.makefile',
-        ]);
-        if (allowedExts.has(ext)) return cb(null, true);
-        cb(new Error('File type not allowed'), false);
-    }
-};
-
-const upload = multer({ 
-    storage, 
-    fileFilter, 
-    limits: { fileSize: 100 * 1024 * 1024 } 
-});
-
-// Multer error-aware middleware wrapper
-const uploadMiddleware = (req, res, next) => {
-    upload.single('asset')(req, res, (err) => {
-        if (err) {
-            if (err.code === 'LIMIT_FILE_SIZE') {
-                return res.status(413).json({ message: 'File too large. Maximum size is 100 MB.' });
-            }
-            return res.status(400).json({ message: err.message || 'Upload error' });
-        }
-        next();
-    });
-};
-
-router.post('/upload', authMiddleware, uploadMiddleware, workspaceAuth('Member'), async (req, res) => {
+router.post('/upload', authMiddleware, assetUploadMiddleware, workspaceAuth('Member'), async (req, res) => {
     try {
         if (!req.file) return res.status(400).json({ message: 'No file provided' });
 
@@ -216,38 +99,7 @@ router.post('/upload', authMiddleware, uploadMiddleware, workspaceAuth('Member')
         const cdnUrl = `${process.env.CDN_BASE_URL}/${req.user.userId}/${req.file.filename}`;
         
         // Detect asset type from mimetype + extension
-        const ext = require('path').extname(req.file.originalname).toLowerCase();
-        const codeExts = new Set([
-            '.py','.js','.ts','.jsx','.tsx','.java','.c','.cpp','.cs','.go',
-            '.rb','.php','.swift','.kt','.rs','.r','.m','.h','.hpp','.lua',
-            '.pl','.scala','.sql','.sh','.bash','.zsh','.fish','.ps1','.bat',
-            '.cmd','.yml','.yaml','.toml','.ini','.cfg','.env','.dockerfile',
-            '.makefile','.gradle','.cmake','.tf','.hcl','.dart','.vue','.svelte',
-        ]);
-        const binaryExts = new Set([
-            '.exe','.msi','.dmg','.apk','.deb','.rpm','.bin','.iso','.dll',
-            '.img','.appimage','.elf','.so','.dylib',
-        ]);
-        const binaryMimes = new Set([
-            'application/x-msdownload','application/x-msdos-program',
-            'application/octet-stream','application/vnd.microsoft.portable-executable',
-            'application/x-msi','application/x-debian-package','application/x-rpm',
-            'application/x-apple-diskimage','application/vnd.android.package-archive',
-            'application/x-executable','application/x-elf','application/x-iso9660-image',
-        ]);
-
-        let type = 'document';
-        if (req.file.mimetype.startsWith('image/')) {
-            type = 'image';
-        } else if (req.file.mimetype.startsWith('video/')) {
-            type = 'video';
-        } else if (req.file.mimetype.startsWith('audio/')) {
-            type = 'audio';
-        } else if (codeExts.has(ext)) {
-            type = 'code';
-        } else if (binaryMimes.has(req.file.mimetype) || binaryExts.has(ext)) {
-            type = 'binary';
-        }
+        const type = detectAssetType(req.file.mimetype, req.file.originalname);
 
         // Specific size limit for documents (100MB)
         if (type === 'document' && req.file.size > 100 * 1024 * 1024) {
@@ -503,6 +355,29 @@ router.patch('/:id', authMiddleware, async (req, res) => {
     } catch (err) {
         console.error('Rename asset error:', err);
         res.status(500).json({ message: 'Server error' });
+    }
+});
+
+// PUT /api/images/:id/replace — Replace asset file while preserving cdnUrl
+router.put('/:id/replace', authMiddleware, assetUploadMiddleware, async (req, res) => {
+    try {
+        const asset = await Asset.findById(req.params.id);
+        const updatedAsset = await replaceAssetContent({
+            asset,
+            file: req.file,
+            actorUser: req.user,
+            requestedOriginalName: req.body?.originalName,
+            req,
+        });
+
+        res.json({
+            message: 'Asset updated successfully',
+            image: updatedAsset,
+        });
+    } catch (err) {
+        await cleanupUploadedGridFS(req.file);
+        console.error('Replace asset error:', err);
+        res.status(err.status || 500).json({ message: err.message || 'Replace failed' });
     }
 });
 

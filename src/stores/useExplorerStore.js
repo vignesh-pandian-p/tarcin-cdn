@@ -220,6 +220,29 @@ export const useExplorerStore = create((set, get) => ({
         }))
     },
 
+    replaceImage: async (imageId, file, originalName, onProgress) => {
+        const formData = new FormData()
+        formData.append('asset', file)
+        if (typeof originalName === 'string' && originalName.trim()) {
+            formData.append('originalName', originalName.trim())
+        }
+
+        const { data } = await api.put(`/images/${imageId}/replace`, formData, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+            onUploadProgress: (progressEvent) => {
+                if (onProgress && progressEvent.total) {
+                    const percentCompleted = Math.round((progressEvent.loaded * 100) / progressEvent.total)
+                    onProgress(percentCompleted)
+                }
+            }
+        })
+        set(state => ({
+            images: state.images.map(i => i._id === imageId ? { ...i, ...data.image } : i)
+        }))
+        useAuthStore.getState().fetchMe()
+        return data.image
+    },
+
     moveImage: async (imageId, targetFolderId) => {
         await api.patch(`/images/${imageId}/move`, { folderId: targetFolderId || null })
         set(state => ({
@@ -256,11 +279,15 @@ export const useExplorerStore = create((set, get) => ({
                 const payloadFolderId = payload.folderId ? String(payload.folderId) : null;
                 const currentIdStr = currentId ? String(currentId) : null;
                 set(state => {
+                    const existing = state.images.find(i => i._id === payload._id);
+                    const existingFolderId = existing?.folderId ? String(existing.folderId) : null;
                     if (payloadFolderId === currentIdStr) {
-                        if (state.images.find(i => i._id === payload._id)) {
+                        if (existing) {
                             return { images: state.images.map(i => i._id === payload._id ? payload : i) };
                         }
                         return { images: [payload, ...state.images] };
+                    } else if (existing && existingFolderId === payloadFolderId) {
+                        return { images: state.images.map(i => i._id === payload._id ? payload : i) };
                     } else {
                         return { images: state.images.filter(i => i._id !== payload._id) };
                     }

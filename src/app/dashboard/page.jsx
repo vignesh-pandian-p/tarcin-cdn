@@ -132,10 +132,11 @@ function normalizeAssetUrl(url) {
   return `${window.location.origin}${url.startsWith('/') ? '' : '/'}${url}`
 }
 
-function getInlineAssetUrl(url) {
+function getInlineAssetUrl(url, updatedAt) {
   const normalized = normalizeAssetUrl(url)
   if (!normalized) return normalized
-  return `${normalized}${normalized.includes('?') ? '&' : '?'}inline=1`
+  const versionParam = updatedAt ? `&v=${new Date(updatedAt).getTime()}` : ''
+  return `${normalized}${normalized.includes('?') ? '&' : '?'}inline=1${versionParam}`
 }
 
 
@@ -527,10 +528,10 @@ const DashboardView = () => {
 
   // ── Modals ───────────────────────────────────────────────────────────────────
   const [modal, setModal] = useState({
-    newFolder: false, renameFolder: false, renameImage: false, moveImage: false, moveFolder: false,
-    folderName: '', imageName: '', targetFolderId: null,
+    newFolder: false, renameFolder: false, renameImage: false, replaceImage: false, moveImage: false, moveFolder: false,
+    folderName: '', imageName: '', targetFolderId: null, replaceFile: null, replaceProgress: 0,
     targetItem: null, error: '', loading: false,
-    viewer: { isOpen: false, type: '', url: '', title: '', content: '', downloadUrl: '', zipData: null, extension: '', mimeType: '' }
+    viewer: { isOpen: false, type: '', url: '', title: '', content: '', downloadUrl: '', zipData: null, extension: '', mimeType: '', assetObj: null }
   })
 
   // ── Computed ─────────────────────────────────────────────────────────────────
@@ -777,10 +778,10 @@ const DashboardView = () => {
   }
 
   const closeModals = () => setModal({
-    newFolder: false, renameFolder: false, renameImage: false, moveImage: false, moveFolder: false,
-    folderName: '', imageName: '', targetFolderId: null,
+    newFolder: false, renameFolder: false, renameImage: false, replaceImage: false, moveImage: false, moveFolder: false,
+    folderName: '', imageName: '', targetFolderId: null, replaceFile: null, replaceProgress: 0,
     targetItem: null, error: '', loading: false,
-    viewer: { isOpen: false, type: '', url: '', title: '', content: '', downloadUrl: '', zipData: null, extension: '', mimeType: '' }
+    viewer: { isOpen: false, type: '', url: '', title: '', content: '', downloadUrl: '', zipData: null, extension: '', mimeType: '', assetObj: null }
   })
 
   const handleSelectPersonal = async () => {
@@ -979,6 +980,40 @@ const DashboardView = () => {
     try { await explorerStore.renameImage(modal.targetItem._id, modal.imageName + (modal.imageExt || '')); toast.success('Updated'); closeModals() }
     catch (err) { setModal(p => ({ ...p, error: err.response?.data?.message || 'Failed', loading: false })) }
   }
+  const openReplaceImage = (img) => {
+    setModal({
+      newFolder: false, renameFolder: false, renameImage: false, replaceImage: true, moveImage: false, moveFolder: false,
+      folderName: '', imageName: img.originalName || '', targetFolderId: null, replaceFile: null, replaceProgress: 0,
+      targetItem: img, error: '', loading: false,
+      viewer: { isOpen: false, type: '', url: '', title: '', content: '', downloadUrl: '', zipData: null, extension: '', mimeType: '', assetObj: null }
+    })
+  }
+  const submitReplaceImage = async () => {
+    if (!modal.targetItem || !modal.replaceFile) {
+      setModal(p => ({ ...p, error: 'Please select a replacement file' }))
+      return
+    }
+    setModal(p => ({ ...p, loading: true, error: '', replaceProgress: 0 }))
+    try {
+      const updated = await explorerStore.replaceImage(
+        modal.targetItem._id,
+        modal.replaceFile,
+        modal.imageName,
+        (pct) => setModal(p => ({ ...p, replaceProgress: pct }))
+      )
+      setAnalyticsData(prev => prev.map(img => img._id === updated._id ? updated : img))
+      setFavourites(prev => {
+        const next = prev.map(f => f._id === updated._id ? { ...f, name: updated.originalName, originalName: updated.originalName, mimeType: updated.mimeType } : f)
+        const userId = authStore.user?.userId || authStore.user?._id
+        if (userId) localStorage.setItem(`tcdn_favourites_${userId}`, JSON.stringify(next))
+        return next
+      })
+      toast.success('Asset replaced — CDN URL remained constant!')
+      closeModals()
+    } catch (err) {
+      setModal(p => ({ ...p, error: err.response?.data?.message || 'Failed to replace asset', loading: false }))
+    }
+  }
   const openMoveImage = (img) => setModal(p => ({ ...p, moveImage: true, targetItem: img, targetFolderId: img.folderId || null, error: '' }))
   const submitMoveImage = async () => {
     setModal(p => ({ ...p, loading: true, error: '' }))
@@ -1065,7 +1100,11 @@ const DashboardView = () => {
   const openAsset = async (asset) => {
     // Track access silently
     api.post(`/images/${asset._id}/access`).catch(()=>null);
-    const cdnPreviewUrl = (url, extra) => extra ? appendUrlParams(normalizeAssetUrl(url), extra) : normalizeAssetUrl(url)
+    const versionParams = asset.updatedAt ? { v: String(new Date(asset.updatedAt).getTime()) } : {}
+    const cdnPreviewUrl = (url, extra = {}) => {
+      const merged = { ...versionParams, ...extra }
+      return Object.keys(merged).length ? appendUrlParams(normalizeAssetUrl(url), merged) : normalizeAssetUrl(url)
+    }
 
     const ext = asset.originalName?.split('.').pop()?.toLowerCase() || ''
     const codeExts = new Set(['py','js','ts','jsx','tsx','java','c','cpp','cs','go','rb','php','swift','kt','rs','r','m','h','hpp','lua','pl','scala','sql','sh','bash','zsh','fish','ps1','bat','cmd','yml','yaml','toml','ini','cfg','env','dockerfile','makefile','gradle','cmake','tf','hcl','dart','vue','svelte','html','css','scss','sass','less','xml','json','md','mdx','graphql','proto','asm','s','vb','f90','jl'])
@@ -1075,11 +1114,11 @@ const DashboardView = () => {
 
     // Binary / executable — download only, no preview
     if (asset.type === 'binary' || binaryExts.has(ext)) {
-      return setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'binary', title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
+      return setModal(p => ({ ...p, viewer: { assetId: asset._id, assetObj: asset, isOpen: true, type: 'binary', title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
     }
     // Code file — load as text with syntax highlight hint
     if (asset.type === 'code' || codeExts.has(ext)) {
-      setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'code', title: asset.originalName, content: 'Loading...', downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext }, loading: true }))
+      setModal(p => ({ ...p, viewer: { assetId: asset._id, assetObj: asset, isOpen: true, type: 'code', title: asset.originalName, content: 'Loading...', downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext }, loading: true }))
       try {
         const res = await fetch(cdnPreviewUrl(asset.cdnUrl, { raw: 'true' }))
         const text = await res.text()
@@ -1089,22 +1128,23 @@ const DashboardView = () => {
       }
       return
     }
-    if (asset.type === 'image') return setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'image', url: cdnPreviewUrl(asset.cdnUrl), title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
-    if (asset.type === 'video') return setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'video', url: cdnPreviewUrl(asset.cdnUrl), title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
-    if (asset.type === 'audio') return setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'audio', url: cdnPreviewUrl(asset.cdnUrl), title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
-    if (asset.mimeType === 'application/pdf') return setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'pdf', url: cdnPreviewUrl(asset.cdnUrl, { raw: 'true' }), title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
+    if (asset.type === 'image') return setModal(p => ({ ...p, viewer: { assetId: asset._id, assetObj: asset, isOpen: true, type: 'image', url: cdnPreviewUrl(asset.cdnUrl), title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
+    if (asset.type === 'video') return setModal(p => ({ ...p, viewer: { assetId: asset._id, assetObj: asset, isOpen: true, type: 'video', url: cdnPreviewUrl(asset.cdnUrl), title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
+    if (asset.type === 'audio') return setModal(p => ({ ...p, viewer: { assetId: asset._id, assetObj: asset, isOpen: true, type: 'audio', url: cdnPreviewUrl(asset.cdnUrl), title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
+    if (asset.mimeType === 'application/pdf') return setModal(p => ({ ...p, viewer: { assetId: asset._id, assetObj: asset, isOpen: true, type: 'pdf', url: cdnPreviewUrl(asset.cdnUrl, { raw: 'true' }), title: asset.originalName, downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext } }))
     if (asset.type === 'document' && textTypes.includes(asset.mimeType)) {
-      setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'text', title: asset.originalName, content: 'Loading...', downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext }, loading: true }))
+      setModal(p => ({ ...p, viewer: { assetId: asset._id, assetObj: asset, isOpen: true, type: 'text', title: asset.originalName, content: 'Loading...', downloadUrl: getDownloadUrl(asset), mimeType: asset.mimeType, extension: ext }, loading: true }))
       try { const res = await fetch(cdnPreviewUrl(asset.cdnUrl)); const text = await res.text(); setModal(p => ({ ...p, viewer: { ...p.viewer, content: text }, loading: false })) }
       catch { setModal(p => ({ ...p, viewer: { ...p.viewer, content: 'Error loading.' }, loading: false })) }
       return
     }
     if (isConvertible) {
       const isZip = ['application/zip','application/x-zip-compressed'].includes(asset.mimeType)
-      setModal(p => ({ ...p, viewer: { assetId: asset._id, isOpen: true, type: 'converting', title: asset.originalName, downloadUrl: getDownloadUrl(asset), content: isZip ? 'Reading archive...' : 'Converting...', zipData: null, mimeType: asset.mimeType, extension: ext } }))
+      setModal(p => ({ ...p, viewer: { assetId: asset._id, assetObj: asset, isOpen: true, type: 'converting', title: asset.originalName, downloadUrl: getDownloadUrl(asset), content: isZip ? 'Reading archive...' : 'Converting...', zipData: null, mimeType: asset.mimeType, extension: ext } }))
       try {
         const token = localStorage.getItem('cdn_token')
-        const response = await fetch(`/api/convert/${asset._id}`, { headers: { 'Authorization': `Bearer ${token}` } })
+        const convertQuery = asset.updatedAt ? `?v=${new Date(asset.updatedAt).getTime()}` : ''
+        const response = await fetch(`/api/convert/${asset._id}${convertQuery}`, { headers: { 'Authorization': `Bearer ${token}` } })
         if (!response.ok) throw new Error('Server error')
         const contentType = response.headers.get('content-type') || ''
         if (isZip) { 
@@ -1156,6 +1196,7 @@ const DashboardView = () => {
       list: `curl "${base}/api/by-path/folders/${currentCurlPath}${wq}" \\\n  -H "Authorization: Bearer ${token}"`,
       view: `curl "${base}/api/by-path/assets/${fp}${wq}" \\\n  -H "Authorization: Bearer ${token}"`,
       rename: `curl -X PATCH "${base}/api/by-path/assets/${fp}${wq}" \\\n  -H "Authorization: Bearer ${token}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"originalName":"new-name.png"}'`,
+      replace: `curl -X PUT "${base}/api/by-path/assets/${fp}${wq}" \\\n  -H "Authorization: Bearer ${token}" \\\n  -F "asset=@/path/to/${ef}"`,
       delete: `curl -X DELETE "${base}/api/by-path/assets/${fp}${wq}" \\\n  -H "Authorization: Bearer ${token}"`,
     }
   }, [apiCommandFileName, currentCurlPath, currentWorkspace?._id, newApiToken])
@@ -1287,7 +1328,17 @@ const DashboardView = () => {
     socket.on('STORAGE_UPDATED', handleStorageUpdate)
     socket.on('STORAGE_REQUEST_UPDATED', handleStorageReqUpdate)
     const scAC = (a) => { explorerStore.handleSocketEvent('ASSET_CREATED', a); setAnalyticsData(prev => [...prev, a]); }
-    const scAU = (a) => { explorerStore.handleSocketEvent('ASSET_UPDATED', a); setAnalyticsData(prev => prev.map(img => img._id === a._id ? a : img)); }
+    const scAU = (a) => {
+      explorerStore.handleSocketEvent('ASSET_UPDATED', a);
+      setAnalyticsData(prev => prev.map(img => img._id === a._id ? a : img));
+      setFavourites(prev => {
+        if (!prev.some(f => f._id === a._id)) return prev;
+        const next = prev.map(f => f._id === a._id ? { ...f, name: a.originalName, originalName: a.originalName, mimeType: a.mimeType } : f);
+        const userId = authStore.user?.userId || authStore.user?._id;
+        if (userId) localStorage.setItem(`tcdn_favourites_${userId}`, JSON.stringify(next));
+        return next;
+      });
+    }
     const scAD = (id) => { explorerStore.handleSocketEvent('ASSET_DELETED', id); setAnalyticsData(prev => prev.filter(img => img._id !== id)); }
     const scAV = (data) => setAnalyticsData(prev => prev.map(img => img._id === data._id ? { ...img, views: data.views } : img));
     const scFC = (f) => explorerStore.handleSocketEvent('FOLDER_CREATED', f)
@@ -1866,10 +1917,10 @@ const DashboardView = () => {
                               <div key={file._id + '_' + idx} className="tcdn-file-card tcdn-recent-card" onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setContextMenu({ x: e.clientX, y: e.clientY, type: "asset", target: file }) }}>
                                 <div className="tcdn-file-thumb" style={{ height:`${thumbH[viewMode] || 140}px` }} onDoubleClick={(e)=>{ e.stopPropagation(); openAsset(file)}}>
                                   {file.type === 'video' ? 
-                                    <video src={getInlineAssetUrl(file.cdnUrl)} muted onMouseOver={e=>e.target.play()} onMouseOut={e=>{e.target.pause();e.target.currentTime=0}}/> :
+                                    <video src={getInlineAssetUrl(file.cdnUrl, file.updatedAt)} muted onMouseOver={e=>e.target.play()} onMouseOut={e=>{e.target.pause();e.target.currentTime=0}}/> :
                                    (file.type === 'document' || file.type === 'audio' || file.type === 'binary' || file.type === 'code') ? 
                                     <div className="tcdn-doc-thumb"><FileIcon size={48} extension={file.originalName?.split('.').pop()} mimeType={file.mimeType} /></div> :
-                                   <img src={getInlineAssetUrl(file.cdnUrl)} alt={file.originalName} loading="lazy" />
+                                   <img src={getInlineAssetUrl(file.cdnUrl, file.updatedAt)} alt={file.originalName} loading="lazy" />
                                   }
                                   {file.type === 'video' && <div className="tcdn-video-badge"><MovieIcon sx={{ fontSize: 10 }} /></div>}
                                   <div className="tcdn-thumb-overlay" style={{ gap: '12px' }}>
@@ -1887,6 +1938,7 @@ const DashboardView = () => {
                                       }
                                     >
                                       <button className="tcdn-ctx-item" onClick={(e) => { e.stopPropagation(); copyUrl(file); setActiveCtx(null); }}><ContentCopyIcon sx={{ fontSize: 13 }} /> Copy URL</button>
+                                      <button className="tcdn-ctx-item" onClick={(e) => { e.stopPropagation(); openReplaceImage(file); setActiveCtx(null); }}><AutorenewIcon sx={{ fontSize: 13 }} /> Replace File</button>
                                       <button className="tcdn-ctx-item" onClick={(e) => { e.stopPropagation(); openRenameImage(file); setActiveCtx(null); }}><EditIcon sx={{ fontSize: 13 }} /> Rename</button>
                                       <button className="tcdn-ctx-item" onClick={(e) => { e.stopPropagation(); openMoveImage(file); setActiveCtx(null); }}><FolderIcon sx={{ fontSize: 13 }} /> Move</button>
                                       <button className="tcdn-ctx-item" onClick={(e) => { e.stopPropagation(); toggleFavourite(file); setActiveCtx(null); }}><StarIcon sx={{ fontSize: 13, color: isFavourited(file._id) ? '#f59e0b' : '#475569' }} /> {isFavourited(file._id) ? 'Unfavourite' : 'Favourite'}</button>
@@ -2565,10 +2617,10 @@ const DashboardView = () => {
 }}>
                             <div className="tcdn-file-thumb" style={{ height:`${thumbH[viewMode]}px` }}>
                               {image.type==='video'
-                                ? <video src={getInlineAssetUrl(image.cdnUrl)} muted onMouseOver={e=>e.target.play()} onMouseOut={e=>{e.target.pause();e.target.currentTime=0}}/>
+                                ? <video src={getInlineAssetUrl(image.cdnUrl, image.updatedAt)} muted onMouseOver={e=>e.target.play()} onMouseOut={e=>{e.target.pause();e.target.currentTime=0}}/>
                                 : (image.type==='document' || image.type==='audio' || image.type==='binary' || image.type==='code')
                                   ? <div className="tcdn-doc-thumb"><FileIcon size={48} extension={image.originalName?.split('.').pop()} mimeType={image.mimeType} /></div>
-                                  : <img src={getInlineAssetUrl(image.cdnUrl)} alt={image.originalName} loading="lazy"/>}
+                                  : <img src={getInlineAssetUrl(image.cdnUrl, image.updatedAt)} alt={image.originalName} loading="lazy"/>}
                               {image.type==='video'&&<div className="tcdn-video-badge"><MovieIcon sx={{ fontSize: 10 }} /></div>}
                               <div className="tcdn-thumb-overlay" style={{ gap: '12px' }}>
                                 <button className="tcdn-overlay-btn" onClick={(e) => { e.stopPropagation(); openInNewTab(image) }} title="Open in new tab"><OpenInNewIcon sx={{ fontSize: 16 }} /></button>
@@ -2588,6 +2640,7 @@ const DashboardView = () => {
                                       <button key="restore" className="tcdn-ctx-item" onClick={()=>{trashStore.restoreItem(image._id, 'image');setActiveCtx(null)}}><UndoIcon sx={{ fontSize: 13 }} /> Restore</button>,
                                       <button key="pdel" className="tcdn-ctx-item danger" onClick={()=>{trashStore.permanentDelete(image._id, 'image');setActiveCtx(null)}}><DeleteIcon sx={{ fontSize: 13 }} /> Delete Permanently</button>
                                   ] : [
+                                      <button key="rep" className="tcdn-ctx-item" onClick={()=>{openReplaceImage(image);setActiveCtx(null)}}><AutorenewIcon sx={{ fontSize: 13 }} /> Replace File</button>,
                                       <button key="ren" className="tcdn-ctx-item" onClick={()=>{openRenameImage(image);setActiveCtx(null)}}><EditIcon sx={{ fontSize: 13 }} /> Rename</button>,
                                       <button key="mov" className="tcdn-ctx-item" onClick={()=>{openMoveImage(image);setActiveCtx(null)}}><FolderIcon sx={{ fontSize: 13 }} /> Move</button>,
                                       <button key="fav" className="tcdn-ctx-item" onClick={()=>{toggleFavourite(image);setActiveCtx(null)}}>
@@ -2654,7 +2707,7 @@ const DashboardView = () => {
                   ))}
                   {sortedImages.map((image, idx) => (
                     <div key={image._id + '_' + idx} className="tcdn-list-item" onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setContextMenu({ x: e.clientX, y: e.clientY, type: "asset", target: image }) }}>
-                      <div className="tcdn-list-thumb">{image.type==='video'?<MovieIcon sx={{ fontSize: 14, color: '#5c9eff' }} />:(image.type==='document' || image.type==='audio' || image.type==='binary' || image.type==='code')?<FileIcon size={18} extension={image.originalName?.split('.').pop()} mimeType={image.mimeType} />:<img src={getInlineAssetUrl(image.cdnUrl)} alt="" loading="lazy"/>}</div>
+                      <div className="tcdn-list-thumb">{image.type==='video'?<MovieIcon sx={{ fontSize: 14, color: '#5c9eff' }} />:(image.type==='document' || image.type==='audio' || image.type==='binary' || image.type==='code')?<FileIcon size={18} extension={image.originalName?.split('.').pop()} mimeType={image.mimeType} />:<img src={getInlineAssetUrl(image.cdnUrl, image.updatedAt)} alt="" loading="lazy"/>}</div>
                       <span className="tcdn-list-name" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                         {image.isTrashed && <span style={{ fontSize: '10px', background: '#fee2e2', color: '#ef4444', padding: '1px 4px', borderRadius: '4px', fontWeight: 700, flexShrink: 0 }}>TRASH</span>}
                         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{image.originalName}</span>
@@ -2672,6 +2725,7 @@ const DashboardView = () => {
                             </>
                           ) : (
                             <>
+                              <button className="tcdn-icon-btn" title="Replace File (keep CDN URL)" onClick={(e)=>{e.stopPropagation();openReplaceImage(image)}}><AutorenewIcon sx={{ fontSize: 12 }} /></button>
                               <button className="tcdn-icon-btn" onClick={(e)=>{e.stopPropagation();openRenameImage(image)}}><EditIcon sx={{ fontSize: 12 }} /></button>
                               <button className="tcdn-icon-btn" onClick={(e)=>{e.stopPropagation();openMoveImage(image)}}><FolderIcon sx={{ fontSize: 12 }} /></button>
                               <button className="tcdn-icon-btn" onClick={(e)=>{e.stopPropagation();toggleFavourite(image)}}><StarIcon sx={{ fontSize: 12, color: isFavourited(image._id)?'#f59e0b':'currentColor' }} /></button>
@@ -2732,7 +2786,7 @@ const DashboardView = () => {
                         <tr key={image._id + '_' + idx} className="tcdn-table-row" onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setContextMenu({ x: e.clientX, y: e.clientY, type: "asset", target: image }) }}>
                           <td>
                             <div className="tcdn-table-name-cell">
-                              {image.type==='video'?<MovieIcon sx={{ fontSize: 14, color: '#5c9eff' }} />:(image.type==='document' || image.type==='audio' || image.type==='binary' || image.type==='code')?<FileIcon size={16} extension={image.originalName?.split('.').pop()} mimeType={image.mimeType} />:<div className="tcdn-table-thumb"><img src={getInlineAssetUrl(image.cdnUrl)} alt=""/></div>}
+                              {image.type==='video'?<MovieIcon sx={{ fontSize: 14, color: '#5c9eff' }} />:(image.type==='document' || image.type==='audio' || image.type==='binary' || image.type==='code')?<FileIcon size={16} extension={image.originalName?.split('.').pop()} mimeType={image.mimeType} />:<div className="tcdn-table-thumb"><img src={getInlineAssetUrl(image.cdnUrl, image.updatedAt)} alt=""/></div>}
                               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                                 {image.isTrashed && <span style={{ fontSize: '10px', background: '#fee2e2', color: '#ef4444', padding: '1px 4px', borderRadius: '4px', fontWeight: 700, flexShrink: 0 }}>TRASH</span>}
                                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{image.originalName}</span>
@@ -2753,6 +2807,7 @@ const DashboardView = () => {
                                 </>
                               ) : (
                                 <>
+                                  <button className="tcdn-icon-btn" title="Replace File (keep CDN URL)" onClick={(e)=>{e.stopPropagation();openReplaceImage(image)}}><AutorenewIcon sx={{ fontSize: 12 }} /></button>
                                   <button className="tcdn-icon-btn" onClick={(e)=>{e.stopPropagation();openRenameImage(image)}}><EditIcon sx={{ fontSize: 12 }} /></button>
                                   <button className="tcdn-icon-btn" onClick={(e)=>{e.stopPropagation();openMoveImage(image)}}><FolderIcon sx={{ fontSize: 12 }} /></button>
                                   <button className="tcdn-icon-btn" onClick={(e)=>{e.stopPropagation();toggleFavourite(image)}}><StarIcon sx={{ fontSize: 12, color: isFavourited(image._id)?'#f59e0b':'currentColor' }} /></button>
@@ -3026,6 +3081,130 @@ const DashboardView = () => {
           </div>
         )}
 
+        {modal.replaceImage && modal.targetItem && (
+          <div className="tcdn-modal-overlay" onClick={closeModals}>
+            <div className="tcdn-modal" style={{width:'480px',maxWidth:'94vw'}} onClick={e=>e.stopPropagation()}>
+              <div className="tcdn-modal-head" style={{justifyContent:'space-between'}}>
+                <div style={{display:'flex',alignItems:'center',gap:'8px'}}>
+                  <AutorenewIcon sx={{ fontSize: 18, color: '#2563eb' }} /> Replace File
+                </div>
+                <button type="button" className="tcdn-icon-btn" onClick={closeModals} aria-label="Close replace file modal"><CloseIcon sx={{ fontSize: 16 }} /></button>
+              </div>
+              <div className="tcdn-modal-body" style={{gap:'14px'}}>
+                <div style={{background:'#f0f6ff',border:'1px solid #bfdbfe',borderRadius:'10px',padding:'12px',display:'grid',gap:'6px'}}>
+                  <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:'8px'}}>
+                    <span style={{fontSize:'11px',fontWeight:700,color:'#1d4ed8',textTransform:'uppercase',letterSpacing:'0.4px'}}>Constant CDN URL</span>
+                    <button type="button" className="tcdn-modal-btn ghost" style={{padding:'3px 10px',fontSize:'11px'}} onClick={()=>copyUrl(modal.targetItem)}>
+                      <ContentCopyIcon sx={{ fontSize: 11 }} /> Copy URL
+                    </button>
+                  </div>
+                  <div style={{fontSize:'11.5px',fontFamily:'monospace',color:'#1e293b',wordBreak:'break-all'}}>
+                    {normalizeAssetUrl(modal.targetItem.cdnUrl)}
+                  </div>
+                  <div style={{fontSize:'11.5px',color:'#475569'}}>
+                    Current: <strong>{modal.targetItem.originalName}</strong> ({formatSize(modal.targetItem.size)}) — this URL will stay unchanged.
+                  </div>
+                </div>
+
+                <label
+                  onDragOver={(e) => { e.preventDefault(); e.stopPropagation() }}
+                  onDrop={(e) => {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    const file = e.dataTransfer?.files?.[0]
+                    if (file && !modal.loading) setModal(p => ({ ...p, replaceFile: file, error: '' }))
+                  }}
+                  style={{
+                    border:'2px dashed #93c5fd',
+                    borderRadius:'12px',
+                    padding:'20px 16px',
+                    textAlign:'center',
+                    background: modal.replaceFile ? '#f0fdf4' : '#f8faff',
+                    borderColor: modal.replaceFile ? '#86efac' : '#93c5fd',
+                    cursor: modal.loading ? 'not-allowed' : 'pointer',
+                    display:'flex',
+                    flexDirection:'column',
+                    alignItems:'center',
+                    gap:'6px',
+                    transition:'all 0.15s'
+                  }}
+                >
+                  <input
+                    type="file"
+                    style={{display:'none'}}
+                    disabled={modal.loading}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0] || null
+                      setModal(p => ({ ...p, replaceFile: file, error: '' }))
+                    }}
+                  />
+                  <UploadIcon sx={{ fontSize: 28, color: modal.replaceFile ? '#16a34a' : '#2563eb' }} />
+                  {modal.replaceFile ? (
+                    <>
+                      <span style={{fontSize:'13.5px',fontWeight:700,color:'#166534'}}>{modal.replaceFile.name}</span>
+                      <span style={{fontSize:'12px',color:'#475569'}}>
+                        {formatSize(modal.replaceFile.size)}
+                        {(() => {
+                          const delta = modal.replaceFile.size - (modal.targetItem.size || 0)
+                          if (delta === 0) return ' (same size)'
+                          return delta > 0 ? ` (+${formatSize(delta)})` : ` (-${formatSize(Math.abs(delta))})`
+                        })()}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span style={{fontSize:'13.5px',fontWeight:700,color:'#1e293b'}}>Click to select replacement file</span>
+                      <span style={{fontSize:'12px',color:'#64748b'}}>Max 100 MB · Any supported image, video, audio, document, code, or binary</span>
+                    </>
+                  )}
+                </label>
+
+                <div>
+                  <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:'6px'}}>
+                    <span style={{fontSize:'12px',fontWeight:700,color:'#334155'}}>Display file name</span>
+                    {modal.replaceFile && modal.replaceFile.name !== modal.imageName && (
+                      <button
+                        type="button"
+                        onClick={() => setModal(p => ({ ...p, imageName: p.replaceFile.name }))}
+                        style={{background:'none',border:'none',color:'#2563eb',fontSize:'11.5px',fontWeight:600,cursor:'pointer',padding:0}}
+                      >
+                        Use &ldquo;{modal.replaceFile.name}&rdquo;
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    className="tcdn-modal-input"
+                    value={modal.imageName}
+                    onChange={e=>setModal(p=>({...p,imageName:e.target.value}))}
+                    placeholder="File name"
+                    disabled={modal.loading}
+                  />
+                </div>
+
+                {modal.loading && (
+                  <div style={{display:'grid',gap:'6px'}}>
+                    <div style={{display:'flex',justifyContent:'space-between',fontSize:'12px',color:'#2563eb',fontWeight:600}}>
+                      <span>Uploading replacement...</span>
+                      <span>{modal.replaceProgress}%</span>
+                    </div>
+                    <div className="tcdn-upload-track" style={{maxWidth:'100%',height:'6px'}}>
+                      <div className="tcdn-upload-fill" style={{width:`${modal.replaceProgress}%`}}/>
+                    </div>
+                  </div>
+                )}
+
+                {modal.error&&<p className="tcdn-modal-error"><ErrorIcon sx={{ fontSize: 13 }} /> {modal.error}</p>}
+              </div>
+              <div className="tcdn-modal-foot">
+                <button className="tcdn-modal-btn ghost" onClick={closeModals} disabled={modal.loading}>Cancel</button>
+                <button className="tcdn-modal-btn primary" onClick={submitReplaceImage} disabled={modal.loading || !modal.replaceFile}>
+                  {modal.loading&&<AutorenewIcon className="spin" sx={{ fontSize: 13 }} />} Update Asset
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {modal.moveImage && (
           <div className="tcdn-modal-overlay" onClick={closeModals}>
             <div className="tcdn-modal" onClick={e=>e.stopPropagation()}>
@@ -3066,7 +3245,7 @@ const DashboardView = () => {
                     <div><div style={{fontSize:'11px',fontWeight:700,color:'#334155',marginBottom:'5px'}}>Folder path</div><input className="tcdn-modal-input" value={currentCurlPath} readOnly/></div>
                     <div><div style={{fontSize:'11px',fontWeight:700,color:'#334155',marginBottom:'5px'}}>File name</div><input className="tcdn-modal-input" value={apiCommandFileName} onChange={e=>setApiCommandFileName(e.target.value)} placeholder="file.png"/></div>
                   </div>
-                  {[['Upload file',curlExamples.upload],['List folder',curlExamples.list],['View file info',curlExamples.view],['Rename file',curlExamples.rename],['Delete file',curlExamples.delete]].map(([label,cmd])=>(
+                  {[['Upload file',curlExamples.upload],['Replace file (keep URL)',curlExamples.replace],['List folder',curlExamples.list],['View file info',curlExamples.view],['Rename file',curlExamples.rename],['Delete file',curlExamples.delete]].map(([label,cmd])=>(
                     <div key={label}>
                       <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:'6px'}}><span style={{fontSize:'12px',fontWeight:700,color:'#2563eb'}}>{label}</span><button className="tcdn-modal-btn ghost" style={{padding:'4px 10px'}} onClick={()=>copyText(cmd,`${label} copied`)}><ContentCopyIcon sx={{ fontSize: 12 }} /> Copy</button></div>
                       <pre style={{margin:0,padding:'12px',borderRadius:'8px',background:'#f1f5f9',color:'#1e293b',overflowX:'auto',fontSize:'11px',lineHeight:1.5,border:'1px solid #e2e8f0',fontFamily:'monospace'}}>{cmd}</pre>
@@ -3109,6 +3288,11 @@ const DashboardView = () => {
                   )}
                 </div>
                 <div style={{display:'flex',gap:'10px',flexShrink:0}}>
+                  {!isViewer && modal.viewer.assetObj && !modal.viewer.assetObj.isTrashed && (
+                    <button className="tcdn-icon-btn" style={{color: '#2563eb', background: '#f0f6ff'}} onClick={() => openReplaceImage(modal.viewer.assetObj)} title="Replace File (keep CDN URL)">
+                      <AutorenewIcon sx={{ fontSize: 18 }} />
+                    </button>
+                  )}
                   {modal.viewer.downloadUrl&&<button className="tcdn-icon-btn" style={{color: '#2563eb', background: '#f0f6ff'}} onClick={() => {
                     let link = modal.viewer.downloadUrl.replace('/api/download/', '/cdn/');
                     if (modal.viewer.type === 'code') link = link.replace('/cdn/', '/view/');
@@ -3180,6 +3364,15 @@ const DashboardView = () => {
               const selectedCount = selectedItems.length
               return (
                 <>
+                  {!isViewer && selectedCount === 1 && !selectedItems[0]?.isTrashed && (
+                    <button className="tcdn-ctx-item" onClick={() => {
+                      const item = selectedItems[0]
+                      setContextMenu(null)
+                      openReplaceImage(item)
+                    }}>
+                      <AutorenewIcon sx={{ fontSize: 13 }} /> Replace File
+                    </button>
+                  )}
                   <button className="tcdn-ctx-item" onClick={() => {
                     clipboardStore.setClipboard('copy', 'asset', selectedItems)
                     setContextMenu(null)
