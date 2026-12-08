@@ -23,6 +23,15 @@ const workspaceSchema = new mongoose.Schema({
             default: 'Member',
         }
     }],
+    storageProvider: {
+        type: String,
+        enum: ['gridfs', 's3', 'gdrive'],
+        default: 'gridfs',
+    },
+    gdriveRootFolderId: {
+        type: String,
+        default: null,
+    },
 }, { timestamps: true });
 
 workspaceSchema.index({ 'members.userId': 1 });

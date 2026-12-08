@@ -203,7 +203,7 @@ export default function ViewAssetPage() {
         )}
 
         {viewer.type === 'html-doc' && (
-          <iframe srcDoc={viewer.content} style={{ width: '100%', height: '100%', border: 'none', background: '#fff' }} title={viewer.title} />
+          <iframe srcDoc={viewer.content} sandbox="allow-scripts" style={{ width: '100%', height: '100%', border: 'none', background: '#fff' }} title={viewer.title} />
         )}
 
         {viewer.type === 'text' && (

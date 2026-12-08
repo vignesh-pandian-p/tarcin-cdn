@@ -26,25 +26,36 @@ async function notifyUsers(userIds, type, title, message, metadata, io) {
     }
 }
 
-// Helper function to populate member's user details
-async function populateWorkspaceMembers(workspace) {
-    const wsObject = workspace.toObject ? workspace.toObject() : workspace;
-    const enhancedMembers = await Promise.all(wsObject.members.map(async (m) => {
-        const user = await User.findOne({ userId: m.userId });
-        return {
+// Helper function to populate member's user details (batched to avoid N+1 queries)
+async function populateWorkspaceMembersList(workspaces) {
+    const wsObjects = workspaces.map(ws => (ws.toObject ? ws.toObject() : { ...ws }));
+    const allMemberIds = [...new Set(
+        wsObjects.flatMap(ws => (ws.members || []).map(m => m.userId)).filter(Boolean)
+    )];
+    const users = allMemberIds.length
+        ? await User.find({ userId: { $in: allMemberIds } }, 'userId username email').lean()
+        : [];
+    const userMap = new Map(users.map(u => [u.userId, { username: u.username, email: u.email }]));
+
+    return wsObjects.map(wsObject => ({
+        ...wsObject,
+        members: (wsObject.members || []).map(m => ({
             ...m,
-            user: user ? { username: user.username, email: user.email } : null
-        };
+            user: userMap.get(m.userId) || null,
+        })),
     }));
-    wsObject.members = enhancedMembers;
-    return wsObject;
+}
+
+async function populateWorkspaceMembers(workspace) {
+    const [populated] = await populateWorkspaceMembersList([workspace]);
+    return populated;
 }
 
 // Get all workspaces for the current user
 router.get('/', authMiddleware, cacheMiddleware(900, (req) => `cache:workspaces:usr:${req.user.userId}`), async (req, res) => {
     try {
-        const workspaces = await Workspace.find({ 'members.userId': req.user.userId });
-        const populated = await Promise.all(workspaces.map(ws => populateWorkspaceMembers(ws)));
+        const workspaces = await Workspace.find({ 'members.userId': req.user.userId }).lean();
+        const populated = await populateWorkspaceMembersList(workspaces);
         res.json({ workspaces: populated });
     } catch (error) {
         console.error('Fetch Workspaces Error:', error);
@@ -125,8 +136,6 @@ router.post('/:id/invite', authMiddleware, workspaceAuth('Admin'), async (req, r
         
         const allMemberIds = wsObject.members.map(m => m.userId);
         await invalidateCached(allMemberIds.map(id => `cache:workspaces:usr:${id}`));
-        await invalidateCached(allMemberIds.map(id => `cache:workspaces:usr:${id}`));
-        await invalidateCached(allMemberIds.map(id => `cache:workspaces:usr:${id}`));
         await notifyUsers(allMemberIds, 'MEMBER_ADDED', 'User added to workspace', `${userToInvite.username || userToInvite.userId} (@${userToInvite.username || userToInvite.userId}) was added to "${wsObject.name}" workspace`, { workspaceId: wsObject._id, workspaceName: wsObject.name, user: userToInvite.username || userToInvite.userId, addedBy: req.user.username || req.user.userId, role: role || 'Member' }, io);
     } catch (error) {
         console.error('Invite Member Error:', error);
@@ -173,8 +182,6 @@ router.patch('/:id/member/:userId', authMiddleware, workspaceAuth('Admin'), asyn
 
         const allMemberIds = wsObject.members.map(m => m.userId);
         await invalidateCached(allMemberIds.map(id => `cache:workspaces:usr:${id}`));
-        await invalidateCached(allMemberIds.map(id => `cache:workspaces:usr:${id}`));
-        await invalidateCached(allMemberIds.map(id => `cache:workspaces:usr:${id}`));
         await notifyUsers(allMemberIds, 'ROLE_UPDATED', 'Workspace role updated', `Role for ${targetUsername} was updated to ${role} in "${wsObject.name}" workspace`, { workspaceId: wsObject._id, workspaceName: wsObject.name, user: targetUsername, addedBy: req.user.username || req.user.userId }, io);
     } catch (error) {
         console.error('Update Role Error:', error);
@@ -220,10 +227,8 @@ router.delete('/:id/member/:userId', authMiddleware, workspaceAuth('Admin'), asy
         const targetUsername = targetUser ? targetUser.username : targetUserId;
 
         const allMemberIds = wsObject.members.map(m => m.userId);
-        await invalidateCached(allMemberIds.map(id => `cache:workspaces:usr:${id}`));
-        await invalidateCached(allMemberIds.map(id => `cache:workspaces:usr:${id}`));
-        await invalidateCached(allMemberIds.map(id => `cache:workspaces:usr:${id}`));
         allMemberIds.push(targetUserId);
+        await invalidateCached(allMemberIds.map(id => `cache:workspaces:usr:${id}`));
         await notifyUsers(allMemberIds, 'MEMBER_REMOVED', 'User removed from workspace', `${targetUsername} (@${targetUsername}) was removed from "${wsObject.name}" workspace`, { workspaceId: wsObject._id, workspaceName: wsObject.name, user: targetUsername, addedBy: req.user.username || req.user.userId }, io);
     } catch (error) {
         console.error('Remove Member Error:', error);
@@ -259,8 +264,6 @@ router.patch('/:id', authMiddleware, workspaceAuth('Admin'), async (req, res) =>
         io.to(req.params.id).emit('WORKSPACE_UPDATED', wsObject);
         
         const allMemberIds = wsObject.members.map(m => m.userId);
-        await invalidateCached(allMemberIds.map(id => `cache:workspaces:usr:${id}`));
-        await invalidateCached(allMemberIds.map(id => `cache:workspaces:usr:${id}`));
         await invalidateCached(allMemberIds.map(id => `cache:workspaces:usr:${id}`));
         await notifyUsers(allMemberIds, 'WORKSPACE_RENAMED', 'Workspace renamed', `Workspace was renamed to "${wsObject.name}"`, { workspaceId: wsObject._id, workspaceName: wsObject.name, addedBy: req.user.username || req.user.userId }, io);
     } catch (error) {
@@ -303,10 +306,8 @@ router.post('/:id/leave', authMiddleware, workspaceAuth('Viewer'), async (req, r
         io.to(myUserId).emit('WORKSPACE_REMOVED', req.params.id);
         
         const allMemberIds = wsObject.members.map(m => m.userId);
-        await invalidateCached(allMemberIds.map(id => `cache:workspaces:usr:${id}`));
-        await invalidateCached(allMemberIds.map(id => `cache:workspaces:usr:${id}`));
-        await invalidateCached(allMemberIds.map(id => `cache:workspaces:usr:${id}`));
         allMemberIds.push(myUserId);
+        await invalidateCached(allMemberIds.map(id => `cache:workspaces:usr:${id}`));
         await notifyUsers(allMemberIds, 'MEMBER_REMOVED', 'User left workspace', `${req.user.username || myUserId} (@${req.user.username || myUserId}) left "${wsObject.name}" workspace`, { workspaceId: wsObject._id, workspaceName: wsObject.name, user: req.user.username || myUserId }, io);
     } catch (error) {
         console.error('Leave Workspace Error:', error);

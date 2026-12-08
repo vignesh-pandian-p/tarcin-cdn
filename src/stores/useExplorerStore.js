@@ -187,29 +187,104 @@ export const useExplorerStore = create((set, get) => ({
     },
 
     // Asset actions
-    uploadImage: async (file, onProgress) => {
-        const { currentFolderId } = get()
+    uploadImage: async (file, onProgress, options = {}) => {
+        const targetFolderId = options.folderId !== undefined ? options.folderId : get().currentFolderId
+        const wId = useWorkspaceStore.getState().currentWorkspace?._id || null
+        const CHUNK_THRESHOLD_BYTES = 15 * 1024 * 1024
+
+        // Route files > 15 MB through resumable chunked upload with per-chunk retries
+        if (file.size > CHUNK_THRESHOLD_BYTES) {
+            const { data: initData } = await api.post('/uploads/init', {
+                originalName: file.name,
+                mimeType: file.type || 'application/octet-stream',
+                totalSize: file.size,
+                folderId: targetFolderId || null,
+                workspaceId: wId || null,
+            }, { signal: options.signal })
+
+            const { uploadId, chunkSize, totalChunks } = initData
+            let uploadedBytes = 0
+
+            try {
+                for (let idx = 0; idx < totalChunks; idx++) {
+                    if (options.signal?.aborted) {
+                        throw new DOMException('Aborted', 'AbortError')
+                    }
+                    const start = idx * chunkSize
+                    const end = Math.min(file.size, start + chunkSize)
+                    const blob = file.slice(start, end)
+
+                    let attempts = 0
+                    while (true) {
+                        try {
+                            await api.put(`/uploads/${uploadId}/chunk?index=${idx}`, blob, {
+                                headers: { 'Content-Type': 'application/octet-stream' },
+                                signal: options.signal,
+                                onUploadProgress: (evt) => {
+                                    if (onProgress && file.size > 0) {
+                                        const currentLoaded = uploadedBytes + (evt.loaded || 0)
+                                        onProgress(Math.min(99, Math.round((currentLoaded * 100) / file.size)))
+                                    }
+                                },
+                            })
+                            uploadedBytes += blob.size
+                            if (onProgress) {
+                                onProgress(Math.min(99, Math.round((uploadedBytes * 100) / file.size)))
+                            }
+                            break
+                        } catch (chunkErr) {
+                            if (chunkErr?.name === 'CanceledError' || chunkErr?.name === 'AbortError' || attempts >= 2) {
+                                throw chunkErr
+                            }
+                            attempts++
+                            await new Promise(r => setTimeout(r, 400 * attempts))
+                        }
+                    }
+                }
+
+                const { data: completeData } = await api.post(`/uploads/${uploadId}/complete`, {}, { signal: options.signal })
+                if (onProgress) onProgress(100)
+                if (!options.skipQuotaRefresh) {
+                    useAuthStore.getState().fetchMe()
+                }
+                return completeData.image
+            } catch (err) {
+                api.delete(`/uploads/${uploadId}`).catch(() => {})
+                throw err
+            }
+        }
+
         const formData = new FormData()
         formData.append('asset', file) 
-        if (currentFolderId) {
-            formData.append('folderId', currentFolderId)
+        if (targetFolderId) {
+            formData.append('folderId', targetFolderId)
         }
         
-        const wId = useWorkspaceStore.getState().currentWorkspace?._id || null
         if (wId) {
             formData.append('workspaceId', wId)
         }
 
+        const headers = {
+            'Content-Type': 'multipart/form-data',
+            'X-File-Size': String(file.size),
+            'X-Original-Name': encodeURIComponent(file.name),
+            'X-Folder-Id': targetFolderId || 'null',
+            'X-Workspace-Id': wId || 'null',
+        }
+
         const { data } = await api.post('/images/upload', formData, {
-            headers: { 'Content-Type': 'multipart/form-data' },
+            headers,
+            signal: options.signal,
             onUploadProgress: (progressEvent) => {
-                if (onProgress) {
+                if (onProgress && progressEvent.total) {
                     const percentCompleted = Math.round((progressEvent.loaded * 100) / progressEvent.total)
                     onProgress(percentCompleted)
                 }
             }
         })
-        useAuthStore.getState().fetchMe()
+        if (!options.skipQuotaRefresh) {
+            useAuthStore.getState().fetchMe()
+        }
         return data.image
     },
 

@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import api from '../api/axios'
 import { useAuthStore } from './useAuthStore'
+import { useWorkspaceStore } from './useWorkspaceStore'
 
 export const useTrashStore = create((set, get) => ({
     trashedFolders: [],
@@ -11,7 +12,8 @@ export const useTrashStore = create((set, get) => ({
     fetchTrash: async () => {
         set({ loading: true, error: '' })
         try {
-            const { data } = await api.get('/trash')
+            const wId = useWorkspaceStore.getState().currentWorkspace?._id
+            const { data } = await api.get('/trash', { params: wId ? { workspaceId: wId } : {} })
             set({ trashedFolders: data.folders, trashedImages: data.images })
         } catch (err) {
             set({ error: 'Failed to load trash contents' })
@@ -44,7 +46,8 @@ export const useTrashStore = create((set, get) => ({
 
     emptyTrash: async () => {
         try {
-            await api.delete('/trash/empty')
+            const wId = useWorkspaceStore.getState().currentWorkspace?._id
+            await api.delete('/trash/empty', { params: wId ? { workspaceId: wId } : {} })
             get().fetchTrash()
             useAuthStore.getState().fetchMe()
         } catch (err) {

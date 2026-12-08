@@ -29,6 +29,10 @@ const folderSchema = new mongoose.Schema({
         type: Date,
         default: null,
     },
+    driveFolderId: {
+        type: String,
+        default: null,
+    },
 }, { timestamps: true });
 
 folderSchema.index({ userId: 1, parentId: 1, isTrashed: 1, name: 1 });

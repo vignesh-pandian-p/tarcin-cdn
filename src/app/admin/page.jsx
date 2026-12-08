@@ -16,6 +16,8 @@ import PersonAddIcon from '@mui/icons-material/PersonAdd';
 import MailIcon from '@mui/icons-material/Mail';
 import LockIcon from '@mui/icons-material/Lock';
 import VisibilityIcon from '@mui/icons-material/Visibility';
+import CloudIcon from '@mui/icons-material/Cloud';
+import AdminStoragePanel from '../../components/AdminStoragePanel';
 
 import React, { useState, useEffect, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
@@ -74,7 +76,9 @@ export default function AdminView() {
     createUser: false, resetPassword: false, updateQuota: false,
     targetUser: null, targetWorkspace: null, error: '', loading: false,
   })
-  const [form, setForm] = useState({ username: '', email: '', password: '', role: 'user', newPassword: '', quotaMB: 500 })
+  const [form, setForm] = useState({ username: '', email: '', password: '', role: 'user', newPassword: '', quotaMB: 500, storageProvider: 'gridfs' })
+  const [storageConfig, setStorageConfig] = useState(null)
+  const [migratingUserId, setMigratingUserId] = useState(null)
 
   const handleInputChange = (e) => {
     const { name, value } = e.target
@@ -83,7 +87,16 @@ export default function AdminView() {
 
   const closeModals = () => {
     setModal({ createUser: false, resetPassword: false, updateQuota: false, targetUser: null, targetWorkspace: null, error: '', loading: false })
-    setForm({ username: '', email: '', password: '', role: 'user', newPassword: '', quotaMB: 500 })
+    setForm({ username: '', email: '', password: '', role: 'user', newPassword: '', quotaMB: 500, storageProvider: storageConfig?.defaultProvider || 'gridfs' })
+  }
+
+  async function fetchStorageConfig() {
+    try {
+      const { data } = await api.get('/admin/storage/config')
+      setStorageConfig(data.config || null)
+    } catch {
+      // Non-blocking fallback
+    }
   }
 
   async function fetchUsers() {
@@ -107,14 +120,71 @@ export default function AdminView() {
     finally { setLoading(false) }
   }
 
-  const openCreateUser = () => setModal(prev => ({ ...prev, createUser: true }))
+  async function handleExportLogs(format) {
+    try {
+      const { data } = await api.get(`/admin/logs/export?format=${format}`, { responseType: 'blob' })
+      const url = window.URL.createObjectURL(new Blob([data]))
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `tarcin-audit-logs.${format}`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      window.URL.revokeObjectURL(url)
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to export audit logs')
+    }
+  }
+
+  const openCreateUser = () => {
+    setForm(prev => ({ ...prev, storageProvider: storageConfig?.defaultProvider || 'gridfs' }))
+    setModal(prev => ({ ...prev, createUser: true }))
+  }
   async function submitCreateUser() {
     if (!form.username || !form.email || !form.password) { setModal(prev => ({ ...prev, error: 'All fields are required' })); return }
     setModal(prev => ({ ...prev, loading: true, error: '' }))
     try {
-      const { data } = await api.post('/admin/users', { username: form.username, email: form.email, password: form.password, role: form.role })
+      const { data } = await api.post('/admin/users', { username: form.username, email: form.email, password: form.password, role: form.role, storageProvider: form.storageProvider })
       setUsers(prev => [data.user, ...prev]); toast.success("User created"); closeModals()
     } catch (err) { const msg = err.response?.data?.message || 'Failed to create user'; setModal(prev => ({ ...prev, error: msg, loading: false })); toast.error(msg) }
+  }
+
+  async function handleAssignUserProvider(u, provider) {
+    try {
+      await api.patch(`/admin/storage/users/${u._id}`, { storageProvider: provider })
+      setUsers(prev => prev.map(item => item._id === u._id ? { ...item, storageProvider: provider } : item))
+      toast.success(`${u.username} assigned to ${provider.toUpperCase()}`)
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to update user storage provider')
+    }
+  }
+
+  async function handleMigrateUserAssets(u) {
+    const confirmed = await ask({
+      title: `Migrate Assets for ${u.username}?`,
+      message: `Existing assets not on ${String(u.storageProvider || 'gridfs').toUpperCase()} will be copied to ${String(u.storageProvider || 'gridfs').toUpperCase()} while keeping all CDN URLs constant.`,
+      confirmText: 'Migrate Assets',
+    })
+    if (!confirmed) return
+    setMigratingUserId(u._id)
+    try {
+      const { data } = await api.post(`/admin/storage/users/${u._id}/migrate`)
+      toast.success(data.message || 'Migration complete')
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Migration failed')
+    } finally {
+      setMigratingUserId(null)
+    }
+  }
+
+  async function handleAssignWorkspaceProvider(ws, provider) {
+    try {
+      await api.patch(`/admin/storage/workspaces/${ws._id}`, { storageProvider: provider })
+      setWorkspaces(prev => prev.map(item => item._id === ws._id ? { ...item, storageProvider: provider } : item))
+      toast.success(`Workspace "${ws.name}" assigned to ${provider.toUpperCase()}`)
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to update workspace storage provider')
+    }
   }
 
   const openResetPassword = (u) => setModal(prev => ({ ...prev, resetPassword: true, targetUser: u }))
@@ -192,6 +262,14 @@ export default function AdminView() {
 
   useEffect(() => {
     setIsMounted(true)
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search)
+      const tab = params.get('view')
+      if (tab === 'storage') setView('storage')
+      const gd = params.get('gdrive')
+      if (gd === 'connected') toast.success('Google Drive connected successfully!')
+      else if (gd === 'error') toast.error(`Google Drive connection failed: ${params.get('reason') || 'unknown error'}`)
+    }
   }, [])
 
   // Socket listener for real-time logs
@@ -214,6 +292,7 @@ export default function AdminView() {
   useEffect(() => {
     if (token) {
       fetchWorkspaces()
+      fetchStorageConfig()
     }
   }, [token])
 
@@ -221,6 +300,7 @@ export default function AdminView() {
     if (view === 'users') fetchUsers()
     else if (view === 'workspaces') fetchWorkspaces()
     else if (view === 'logs') fetchLogs()
+    else if (view === 'storage') fetchStorageConfig()
   }, [view])
 
   useEffect(() => {
@@ -326,6 +406,9 @@ export default function AdminView() {
             <button className={`adm-tab ${view === 'logs' ? 'active' : ''}`} onClick={() => setView('logs')}>
               <HistoryIcon sx={{ fontSize: 14 }} /> Logs
             </button>
+            <button className={`adm-tab ${view === 'storage' ? 'active' : ''}`} onClick={() => setView('storage')}>
+              <CloudIcon sx={{ fontSize: 14 }} /> Storage Providers
+            </button>
           </div>
 
           {/* Toolbar */}
@@ -333,6 +416,7 @@ export default function AdminView() {
             <h2 className="adm-title">
               {view === 'users' ? <><svg xmlns="http://www.w3.org/2000/svg" height="16px" viewBox="0 -960 960 960" width="16px" fill="currentColor"><path d="M287-527q-47-47-47-113t47-113q47-47 113-47t113 47q47 47 47 113t-47 113q-47 47-113 47t-113-47ZM80-160v-112q0-33 17-62t47-44q51-26 115-44t141-18h14q6 0 12 2-8 18-13.5 37.5T404-360h-4q-71 0-127.5 18T180-306q-9 5-14.5 14t-5.5 20v32h252q6 21 16 41.5t22 38.5H80Zm560 40-12-60q-12-5-22.5-10.5T584-204l-58 18-40-68 46-40q-2-14-2-26t2-26l-46-40 40-68 58 18q11-8 21.5-13.5T628-460l12-60h80l12 60q12 5 22.5 11t21.5 15l58-20 40 70-46 40q2 12 2 25t-2 25l46 40-40 68-58-18q-11 8-21.5 13.5T732-180l-12 60h-80Zm96.5-143.5Q760-287 760-320t-23.5-56.5Q713-400 680-400t-56.5 23.5Q600-353 600-320t23.5 56.5Q647-240 680-240t56.5-23.5Zm-280-320Q480-607 480-640t-23.5-56.5Q433-720 400-720t-56.5 23.5Q320-673 320-640t23.5 56.5Q367-560 400-560t56.5-23.5ZM400-640Zm12 400Z"/></svg> User Management</> 
                : view === 'workspaces' ? <><svg xmlns="http://www.w3.org/2000/svg" height="16px" viewBox="0 -960 960 960" width="16px" fill="currentColor"><path d="M0-240v-63q0-43 44-70t116-27q13 0 25 .5t23 2.5q-14 21-21 44t-7 48v65H0Zm240 0v-65q0-32 17.5-58.5T307-410q32-20 76.5-30t96.5-10q53 0 97.5 10t76.5 30q32 20 49 46.5t17 58.5v65H240Zm540 0v-65q0-26-6.5-49T754-397q11-2 22.5-2.5t23.5-.5q72 0 116 26.5t44 70.5v63H780Zm-455-80h311q-10-20-55.5-35T480-370q-55 0-100.5 15T325-320ZM160-440q-33 0-56.5-23.5T80-520q0-34 23.5-57t56.5-23q34 0 57 23t23 57q0 33-23 56.5T160-440Zm640 0q-33 0-56.5-23.5T720-520q0-34 23.5-57t56.5-23q34 0 57 23t23 57q0 33-23 56.5T800-440Zm-320-40q-50 0-85-35t-35-85q0-51 35-85.5t85-34.5q51 0 85.5 34.5T600-600q0 50-34.5 85T480-480Zm0-80q17 0 28.5-11.5T520-600q0-17-11.5-28.5T480-640q-17 0-28.5 11.5T440-600q0 17 11.5 28.5T480-560Zm1 240Zm-1-280Z"/></svg> Workspace Management</>
+               : view === 'storage' ? <><CloudIcon sx={{ fontSize: 16 }} /> Storage Providers & Policy</>
                : <><HistoryIcon sx={{ fontSize: 16 }} /> System Logs</>}
             </h2>
             {view === 'users' && (
@@ -354,11 +438,13 @@ export default function AdminView() {
               </div>
             ) : error ? (
               <div className="adm-error"><ErrorIcon sx={{ fontSize: 14 }} /> {error}</div>
+            ) : view === 'storage' ? (
+              <AdminStoragePanel onConfigUpdated={setStorageConfig} />
             ) : view === 'users' ? (
               <table className="adm-table">
                 <thead>
                   <tr>
-                    <th>User</th><th>Email</th><th>Role</th><th>Files</th>
+                    <th>User</th><th>Email</th><th>Role</th><th>Platform</th><th>Files</th>
                     <th>Storage Usage</th><th>Joined</th><th>Actions</th>
                   </tr>
                 </thead>
@@ -375,6 +461,17 @@ export default function AdminView() {
                         <span className={`adm-role-badge ${u.role === 'admin' ? 'admin' : 'user'}`}>
                           {u.role === 'admin' ? <ShieldIcon sx={{ fontSize: 10 }} /> : <PersonIcon sx={{ fontSize: 10 }} />} {u.role}
                         </span>
+                      </td>
+                      <td>
+                        <select
+                          value={u.storageProvider || 'gridfs'}
+                          onChange={(e) => handleAssignUserProvider(u, e.target.value)}
+                          style={{ padding: '4px 8px', borderRadius: '7px', border: '1px solid #cbd5e1', background: '#f8faff', color: '#1e293b', fontSize: '12px', fontWeight: 600 }}
+                        >
+                          <option value="gridfs">GridFS</option>
+                          <option value="s3" disabled={!storageConfig?.enabledProviders?.s3}>S3 / R2</option>
+                          <option value="gdrive" disabled={!storageConfig?.enabledProviders?.gdrive}>Google Drive</option>
+                        </select>
                       </td>
                       <td><span className="adm-badge">{u.fileCount || 0}</span></td>
                       <td>
@@ -394,6 +491,9 @@ export default function AdminView() {
                       </td>
                       <td style={{ fontSize: '12.5px', color: '#64748b' }}>{formatDate(u.createdAt)}</td>
                       <td className="adm-actions-cell">
+                        <button className="adm-icon-btn" title="Migrate User Assets to Assigned Platform" disabled={migratingUserId === u._id} onClick={() => handleMigrateUserAssets(u)}>
+                          <AutorenewIcon className={migratingUserId === u._id ? 'spin' : ''} sx={{ fontSize: 13 }} />
+                        </button>
                         <button className="adm-icon-btn" title="Set Storage Quota" onClick={() => openUpdateQuota(u)}><StorageIcon sx={{ fontSize: 13 }} /></button>
                         <button className="adm-icon-btn" title="Reset 2FA Security" onClick={() => handleReset2FA(u)}><ShieldIcon sx={{ fontSize: 13 }} /></button>
                         <button className="adm-icon-btn" title="Reset Password" onClick={() => openResetPassword(u)}><VpnKeyIcon sx={{ fontSize: 13 }} /></button>
@@ -434,6 +534,12 @@ export default function AdminView() {
                 <span style={{ marginLeft: 'auto', fontSize: '12px', color: '#94a3b8', fontWeight: 700 }}>
                   Showing {filteredLogs.length} of {logs.length}
                 </span>
+                <button type="button" onClick={() => handleExportLogs('csv')} style={{ padding: '7px 12px', border: '1px solid #cbd5e1', borderRadius: '8px', background: '#f8fafc', color: '#1e293b', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}>
+                  Export CSV
+                </button>
+                <button type="button" onClick={() => handleExportLogs('json')} style={{ padding: '7px 12px', border: '1px solid #cbd5e1', borderRadius: '8px', background: '#f8fafc', color: '#1e293b', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}>
+                  Export JSON
+                </button>
               </div>
               <table className="adm-table">
                 <thead>
@@ -469,13 +575,13 @@ export default function AdminView() {
               <table className="adm-table">
                 <thead>
                   <tr>
-                    <th>Workspace Name</th><th>Members</th><th>Files</th>
+                    <th>Workspace Name</th><th>Members</th><th>Platform</th><th>Files</th>
                     <th>Total Storage</th><th>Created On</th><th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {workspaces.length === 0 ? (
-                    <tr><td colSpan="6" style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>No workspaces found.</td></tr>
+                    <tr><td colSpan="7" style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>No workspaces found.</td></tr>
                   ) : (
                     workspaces.map(ws => (
                       <tr key={ws._id} className="adm-table-row">
@@ -488,6 +594,17 @@ export default function AdminView() {
                             <span className="adm-badge" style={{ alignSelf: 'flex-start' }}>{ws.members?.length || 0} members</span>
                             <span style={{ fontSize: '11px', color: '#64748b' }}>Owner: {ws.members?.find(m => m.role === 'Owner')?.user?.username || 'Unknown'}</span>
                           </div>
+                        </td>
+                        <td>
+                          <select
+                            value={ws.storageProvider || 'gridfs'}
+                            onChange={(e) => handleAssignWorkspaceProvider(ws, e.target.value)}
+                            style={{ padding: '4px 8px', borderRadius: '7px', border: '1px solid #cbd5e1', background: '#f8faff', color: '#1e293b', fontSize: '12px', fontWeight: 600 }}
+                          >
+                            <option value="gridfs">GridFS</option>
+                            <option value="s3" disabled={!storageConfig?.enabledProviders?.s3}>S3 / R2</option>
+                            <option value="gdrive" disabled={!storageConfig?.enabledProviders?.gdrive}>Google Drive</option>
+                          </select>
                         </td>
                         <td><span className="adm-badge">{ws.fileCount || 0}</span></td>
                         <td style={{ fontWeight: 600, color: '#64748b' }}>{formatBytes(ws.totalSize || 0)}</td>
@@ -540,6 +657,17 @@ export default function AdminView() {
                     <select name="role" value={form.role} onChange={handleInputChange} className="adm-modal-input" style={{ paddingRight: '36px' }}>
                       <option value="user">User</option>
                       <option value="admin">Admin</option>
+                    </select>
+                    <span className="adm-select-arrow">▾</span>
+                  </div>
+                </div>
+                <div className="adm-form-group">
+                  <label>Storage Platform (Admin Assigned)</label>
+                  <div className="adm-input-wrap">
+                    <select name="storageProvider" value={form.storageProvider} onChange={handleInputChange} className="adm-modal-input" style={{ paddingRight: '36px' }}>
+                      <option value="gridfs">MongoDB GridFS (Built-in)</option>
+                      <option value="s3" disabled={!storageConfig?.enabledProviders?.s3}>S3 / Cloudflare R2 / MinIO</option>
+                      <option value="gdrive" disabled={!storageConfig?.enabledProviders?.gdrive}>Google Drive API</option>
                     </select>
                     <span className="adm-select-arrow">▾</span>
                   </div>

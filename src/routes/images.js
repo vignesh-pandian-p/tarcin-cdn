@@ -4,7 +4,11 @@ const path = require('path');
 const authMiddleware = require('../middleware/auth');
 const Asset = require('../models/Asset');
 const User = require('../models/User');
-const { updateUserUsage } = require('../utils/quotaHelper');
+const { updateUserUsage, reserveUserQuota, releaseUserQuota } = require('../utils/quotaHelper');
+const { createPreUploadGuard } = require('../utils/uploadPrecheck');
+const { getCdnBaseUrl } = require('../utils/cdnHeaders');
+const { resolveAssetProvider, resolveUploadPolicy } = require('../storage');
+const preUploadGuard = createPreUploadGuard({ checkDuplicate: true });
 const workspaceAuth = require('../middleware/workspaceAuth');
 const Workspace = require('../models/Workspace');
 
@@ -14,7 +18,12 @@ const {
     detectAssetType,
     cleanupUploadedGridFS,
     replaceAssetContent,
+    restoreAssetVersion,
+    deleteAssetVersion,
 } = require('../utils/assetReplace');
+const AssetVersion = require('../models/AssetVersion');
+const { dispatchWebhookEvent } = require('../utils/webhookDispatcher');
+const { isTextSearchableAsset: isTextIndexable, readAssetTextHead, indexAssetSearchTextAsync, MAX_INDEXED_TEXT_CHARS } = require('../utils/textIndexer');
 
 const roleHierarchy = { 'Owner': 4, 'Admin': 3, 'Member': 2, 'Viewer': 1 };
 const TEXT_SEARCHABLE_MIME_TYPES = new Set([
@@ -64,18 +73,25 @@ async function readGridFsFileText(filename) {
 
 async function assetContainsText(asset, needle) {
     if (!needle) return true;
-    if (!isTextSearchableAsset(asset)) return false;
+    const lowered = needle.toLowerCase();
+    if (typeof asset.searchText === 'string') {
+        return asset.searchText.toLowerCase().includes(lowered);
+    }
+    if (!isTextIndexable(asset)) return false;
 
     try {
-        const text = await readGridFsFileText(asset.filename);
-        return text.toLowerCase().includes(needle.toLowerCase());
+        const text = await readAssetTextHead(asset);
+        const normalized = text.slice(0, MAX_INDEXED_TEXT_CHARS);
+        Asset.updateOne({ _id: asset._id }, { $set: { searchText: normalized } }).catch(() => {});
+        return normalized.toLowerCase().includes(lowered);
     } catch (error) {
         console.warn(`[search] Could not read asset content for ${asset.filename}:`, error.message);
         return false;
     }
 }
 
-router.post('/upload', authMiddleware, assetUploadMiddleware, workspaceAuth('Member'), async (req, res) => {
+router.post('/upload', authMiddleware, preUploadGuard, assetUploadMiddleware, workspaceAuth('Member'), async (req, res) => {
+    let reservedQuota = 0;
     try {
         if (!req.file) return res.status(400).json({ message: 'No file provided' });
 
@@ -83,20 +99,21 @@ router.post('/upload', authMiddleware, assetUploadMiddleware, workspaceAuth('Mem
         const workspaceId = req.body.workspaceId || null;
         
         // Prevent duplicate file names
-        const existingAsset = await Asset.findOne({
-            userId: req.user.userId,
+        const duplicateFilter = {
             originalName: req.file.originalname,
             folderId: folderId,
             workspaceId: workspaceId,
             isTrashed: { $ne: true }
-        });
+        };
+        if (!workspaceId) duplicateFilter.userId = req.user.userId;
+        const existingAsset = await Asset.findOne(duplicateFilter);
         
         if (existingAsset) {
             await deleteGridFSFile(req.file.filename);
             return res.status(400).json({ message: 'File name already exists' });
         }
 
-        const cdnUrl = `${process.env.CDN_BASE_URL}/${req.user.userId}/${req.file.filename}`;
+        const cdnUrl = `${getCdnBaseUrl()}/${req.user.userId}/${req.file.filename}`;
         
         // Detect asset type from mimetype + extension
         const type = detectAssetType(req.file.mimetype, req.file.originalname);
@@ -107,12 +124,13 @@ router.post('/upload', authMiddleware, assetUploadMiddleware, workspaceAuth('Mem
             return res.status(400).json({ message: 'Document size exceeds 100MB limit' });
         }
 
-        // STORAGE QUOTA CHECK
-        const user = await User.findOne({ userId: req.user.userId });
-        if (user && user.usedBytes + req.file.size > user.quotaBytes) {
+        // ATOMIC STORAGE QUOTA CHECK + RESERVATION
+        const quotaRes = await reserveUserQuota(req.user.userId, req.file.size);
+        if (!quotaRes.ok && quotaRes.exceeded) {
             await deleteGridFSFile(req.file.filename);
             return res.status(400).json({ message: 'Storage limit exceeded' });
         }
+        reservedQuota = quotaRes.reserved || 0;
 
         const asset = new Asset({
             userId: req.user.userId,
@@ -122,13 +140,14 @@ router.post('/upload', authMiddleware, assetUploadMiddleware, workspaceAuth('Mem
             size: req.file.size,
             type,
             cdnUrl,
+            storageProvider: req.file.storageProvider || 'gridfs',
+            storageKey: req.file.storageKey || req.file.filename,
+            storageMeta: req.file.providerMeta || {},
+            checksum: req.file.checksum || null,
             folderId: folderId || null,
             workspaceId: workspaceId || null,
         });
         await asset.save();
-
-        // INCREMENT USED STORAGE
-        await updateUserUsage(req.user.userId, req.file.size, 'add');
 
         res.status(201).json({
             message: `${type.charAt(0).toUpperCase() + type.slice(1)} uploaded successfully`,
@@ -138,8 +157,28 @@ router.post('/upload', authMiddleware, assetUploadMiddleware, workspaceAuth('Mem
         const io = req.app.get('io');
         const room = asset.workspaceId ? asset.workspaceId.toString() : asset.userId.toString();
         await invalidateSet(`keys:images:${room}`);
+        indexAssetSearchTextAsync(asset);
         io.to(room).emit('ASSET_CREATED', asset);
+        dispatchWebhookEvent({
+            event: 'asset.uploaded',
+            userId: asset.userId,
+            workspaceId: asset.workspaceId || null,
+            data: {
+                assetId: asset._id,
+                cdnUrl: asset.cdnUrl,
+                originalName: asset.originalName,
+                size: asset.size,
+                mimeType: asset.mimeType,
+                storageProvider: asset.storageProvider || 'gridfs',
+            },
+        });
     } catch (err) {
+        if (reservedQuota > 0) {
+            await releaseUserQuota(req.user.userId, reservedQuota).catch(() => {});
+        }
+        if (req.file?.filename) {
+            await deleteGridFSFile(req.file.filename).catch(() => {});
+        }
         console.error('Upload error:', err);
         res.status(500).json({ message: err.message || 'Upload failed' });
     }
@@ -236,7 +275,7 @@ router.get('/', authMiddleware, workspaceAuth('Viewer'), cacheMiddleware(300, (r
             filter.workspaceId = null;
         }
         
-        let query = Asset.find(filter).sort(recent ? { lastAccessedAt: -1 } : { createdAt: -1 }).lean();
+        let query = Asset.find(filter).select(contentQuery?.trim() ? '' : '-searchText').sort(recent ? { lastAccessedAt: -1 } : { createdAt: -1 }).lean();
         if (recent) {
             query = query.limit(100);
         }
@@ -244,10 +283,17 @@ router.get('/', authMiddleware, workspaceAuth('Viewer'), cacheMiddleware(300, (r
         let assets = await query.exec();
 
         if (contentQuery?.trim()) {
-            const matches = await Promise.all(
-                assets.map(async (asset) => ((await assetContainsText(asset, contentQuery.trim())) ? asset : null))
-            );
-            assets = matches.filter(Boolean);
+            const needle = contentQuery.trim();
+            const CONCURRENCY = 5;
+            const matchedAssets = [];
+            for (let i = 0; i < assets.length; i += CONCURRENCY) {
+                const batch = assets.slice(i, i + CONCURRENCY);
+                const batchResults = await Promise.all(
+                    batch.map(async (asset) => ((await assetContainsText(asset, needle)) ? asset : null))
+                );
+                matchedAssets.push(...batchResults.filter(Boolean));
+            }
+            assets = matchedAssets;
         }
 
         res.json({ images: assets }); // Keeping 'images' key for frontend compatibility
@@ -260,22 +306,21 @@ router.get('/', authMiddleware, workspaceAuth('Viewer'), cacheMiddleware(300, (r
 // POST /api/images/:id/access
 router.post('/:id/access', authMiddleware, async (req, res) => {
     try {
-        const asset = await Asset.findById(req.params.id);
+        const asset = await Asset.findByIdAndUpdate(
+            req.params.id,
+            { $set: { lastAccessedAt: Date.now() } },
+            { new: true }
+        ).lean();
         if (!asset) {
-            require('fs').appendFileSync('access-error.log', '404 Asset not found: ' + req.params.id + '\\n');
             return res.status(404).json({ message: 'Asset not found' });
         }
-        
-        asset.lastAccessedAt = Date.now();
-        await asset.save();
-        
+
         const { invalidateSet } = require('../utils/redisCache');
         const scope = asset.workspaceId || asset.userId;
         invalidateSet(`keys:images:${scope}`);
-        
+
         res.json({ success: true });
     } catch (err) {
-        require('fs').appendFileSync('access-error.log', err.toString() + '\\n' + err.stack + '\\n');
         console.error('Access tracking error:', err);
         res.status(500).json({ message: 'Server error' });
     }
@@ -381,6 +426,65 @@ router.put('/:id/replace', authMiddleware, assetUploadMiddleware, async (req, re
     }
 });
 
+// GET /api/images/:id/versions — List archived revision history
+router.get('/:id/versions', authMiddleware, async (req, res) => {
+    try {
+        const asset = await Asset.findById(req.params.id).lean();
+        if (!asset) return res.status(404).json({ message: 'Asset not found' });
+
+        if (asset.workspaceId) {
+            const workspace = await Workspace.findById(asset.workspaceId).lean();
+            const member = workspace?.members?.find(m => m.userId === req.user.userId);
+            if (!member || roleHierarchy[member.role] < roleHierarchy.Viewer) {
+                return res.status(403).json({ message: 'Insufficient workspace permissions' });
+            }
+        } else if (asset.userId !== req.user.userId) {
+            return res.status(403).json({ message: 'Forbidden' });
+        }
+
+        const versions = await AssetVersion.find({ assetId: asset._id })
+            .sort({ versionNumber: -1 })
+            .lean();
+        res.json({ versions });
+    } catch (err) {
+        console.error('List asset versions error:', err);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
+// POST /api/images/:id/versions/:versionId/restore — Roll back to an archived revision
+router.post('/:id/versions/:versionId/restore', authMiddleware, async (req, res) => {
+    try {
+        const asset = await Asset.findById(req.params.id);
+        const updatedAsset = await restoreAssetVersion({
+            asset,
+            versionId: req.params.versionId,
+            actorUser: req.user,
+            req,
+        });
+        res.json({ message: 'Asset version restored', image: updatedAsset });
+    } catch (err) {
+        console.error('Restore version error:', err);
+        res.status(err.status || 500).json({ message: err.message || 'Failed to restore version' });
+    }
+});
+
+// DELETE /api/images/:id/versions/:versionId — Permanently delete an archived revision
+router.delete('/:id/versions/:versionId', authMiddleware, async (req, res) => {
+    try {
+        const asset = await Asset.findById(req.params.id);
+        const result = await deleteAssetVersion({
+            asset,
+            versionId: req.params.versionId,
+            actorUser: req.user,
+        });
+        res.json({ message: 'Archived version deleted', ...result });
+    } catch (err) {
+        console.error('Delete version error:', err);
+        res.status(err.status || 500).json({ message: err.message || 'Failed to delete version' });
+    }
+});
+
 // PATCH /api/images/:id/move — Move asset to another folder
 router.patch('/:id/move', authMiddleware, async (req, res) => {
     try {
@@ -467,9 +571,7 @@ router.post('/copy-batch', authMiddleware, async (req, res) => {
             }
         }
 
-        const mongoose = require('mongoose');
         const crypto = require('crypto');
-        const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'assets' });
         
         let totalSizeToAdd = 0;
         const validAssets = [];
@@ -507,15 +609,10 @@ router.post('/copy-batch', authMiddleware, async (req, res) => {
         for (const originalAsset of validAssets) {
             const newFilename = crypto.randomBytes(16).toString('hex') + require('path').extname(originalAsset.originalName || '');
             
-            const downloadStream = bucket.openDownloadStreamByName(originalAsset.filename);
-            const uploadStream = bucket.openUploadStream(newFilename, {
-                contentType: originalAsset.mimeType
-            });
-
-            await new Promise((resolve, reject) => {
-                downloadStream.pipe(uploadStream)
-                    .on('error', reject)
-                    .on('finish', resolve);
+            const { provider: srcProvider, storageConfig: srcCfg } = await resolveAssetProvider(originalAsset);
+            const { providerName: dstProviderName, provider: dstProvider, storageConfig: dstCfg } = await resolveUploadPolicy({
+                userId: req.user.userId,
+                workspaceId: workspaceId || null,
             });
 
             let baseName = originalAsset.originalName;
@@ -528,19 +625,43 @@ router.post('/copy-batch', authMiddleware, async (req, res) => {
             if (!baseName.endsWith(' - Copy')) {
                 baseName += ' - Copy';
             }
-            
-            let cdnUrl = workspaceId ? `${process.env.CDN_BASE_URL}/${workspaceId}/${newFilename}` : `${process.env.CDN_BASE_URL}/${req.user.userId}/${newFilename}`;
+            const copiedOriginalName = baseName + ext;
+
+            let copyResult;
+            if ((originalAsset.storageProvider || 'gridfs') === dstProviderName) {
+                copyResult = await dstProvider.copyObject(originalAsset, newFilename, dstCfg, {
+                    userId: req.user.userId,
+                    workspaceId: workspaceId || null,
+                    folderId: folderId || null,
+                    originalName: copiedOriginalName,
+                });
+            } else {
+                const srcStream = await srcProvider.getReadStream(originalAsset, null, srcCfg);
+                copyResult = await dstProvider.putStream(
+                    { userId: req.user.userId, workspaceId: workspaceId || null, folderId: folderId || null },
+                    srcStream,
+                    { filename: newFilename, originalName: copiedOriginalName, mimeType: originalAsset.mimeType },
+                    dstCfg
+                );
+            }
+
+            const baseCdn = getCdnBaseUrl();
+            let cdnUrl = workspaceId ? `${baseCdn}/${workspaceId}/${newFilename}` : `${baseCdn}/${req.user.userId}/${newFilename}`;
 
             const newAsset = new Asset({
                 filename: newFilename,
-                originalName: baseName + ext,
+                originalName: copiedOriginalName,
                 mimeType: originalAsset.mimeType,
                 size: originalAsset.size,
                 type: originalAsset.type,
                 userId: req.user.userId,
                 workspaceId: workspaceId || null,
                 folderId: folderId || null,
-                cdnUrl: cdnUrl
+                cdnUrl: cdnUrl,
+                storageProvider: copyResult.storageProvider || dstProviderName,
+                storageKey: copyResult.storageKey || newFilename,
+                storageMeta: copyResult.providerMeta || {},
+                checksum: originalAsset.checksum || null,
             });
 
             await newAsset.save();
@@ -572,9 +693,7 @@ router.post('/copy-batch', authMiddleware, async (req, res) => {
 router.post('/:id/copy', authMiddleware, async (req, res) => {
     try {
         const { folderId, workspaceId } = req.body;
-        const mongoose = require('mongoose');
         const crypto = require('crypto');
-        const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'assets' });
 
         const originalAsset = await Asset.findOne({ _id: req.params.id });
         if (!originalAsset) return res.status(404).json({ message: 'Asset not found' });
@@ -596,15 +715,10 @@ router.post('/:id/copy', authMiddleware, async (req, res) => {
 
         const newFilename = crypto.randomBytes(16).toString('hex') + require('path').extname(originalAsset.originalName || '');
         
-        const downloadStream = bucket.openDownloadStreamByName(originalAsset.filename);
-        const uploadStream = bucket.openUploadStream(newFilename, {
-            contentType: originalAsset.mimeType
-        });
-
-        await new Promise((resolve, reject) => {
-            downloadStream.pipe(uploadStream)
-                .on('error', reject)
-                .on('finish', resolve);
+        const { provider: srcProvider, storageConfig: srcCfg } = await resolveAssetProvider(originalAsset);
+        const { providerName: dstProviderName, provider: dstProvider, storageConfig: dstCfg } = await resolveUploadPolicy({
+            userId: req.user.userId,
+            workspaceId: workspaceId || null,
         });
 
         let baseName = originalAsset.originalName;
@@ -617,19 +731,43 @@ router.post('/:id/copy', authMiddleware, async (req, res) => {
         if (!baseName.endsWith(' - Copy')) {
             baseName += ' - Copy';
         }
-        
-        let cdnUrl = workspaceId ? `${process.env.CDN_BASE_URL}/${workspaceId}/${newFilename}` : `${process.env.CDN_BASE_URL}/${req.user.userId}/${newFilename}`;
+        const copiedOriginalName = baseName + ext;
+
+        let copyResult;
+        if ((originalAsset.storageProvider || 'gridfs') === dstProviderName) {
+            copyResult = await dstProvider.copyObject(originalAsset, newFilename, dstCfg, {
+                userId: req.user.userId,
+                workspaceId: workspaceId || null,
+                folderId: folderId || null,
+                originalName: copiedOriginalName,
+            });
+        } else {
+            const srcStream = await srcProvider.getReadStream(originalAsset, null, srcCfg);
+            copyResult = await dstProvider.putStream(
+                { userId: req.user.userId, workspaceId: workspaceId || null, folderId: folderId || null },
+                srcStream,
+                { filename: newFilename, originalName: copiedOriginalName, mimeType: originalAsset.mimeType },
+                dstCfg
+            );
+        }
+
+        const baseCdn = getCdnBaseUrl();
+        let cdnUrl = workspaceId ? `${baseCdn}/${workspaceId}/${newFilename}` : `${baseCdn}/${req.user.userId}/${newFilename}`;
 
         const newAsset = new Asset({
             filename: newFilename,
-            originalName: baseName + ext,
+            originalName: copiedOriginalName,
             mimeType: originalAsset.mimeType,
             size: originalAsset.size,
             type: originalAsset.type,
             userId: req.user.userId,
             workspaceId: workspaceId || null,
             folderId: folderId || null,
-            cdnUrl: cdnUrl
+            cdnUrl: cdnUrl,
+            storageProvider: copyResult.storageProvider || dstProviderName,
+            storageKey: copyResult.storageKey || newFilename,
+            storageMeta: copyResult.providerMeta || {},
+            checksum: originalAsset.checksum || null,
         });
 
         await newAsset.save();

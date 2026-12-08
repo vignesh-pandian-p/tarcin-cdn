@@ -55,10 +55,7 @@ import ContentCutIcon from '@mui/icons-material/ContentCut';
 import CloudIcon from '@mui/icons-material/Cloud';
 import DriveFolderUploadIcon from '@mui/icons-material/DriveFolderUpload';
 import AssessmentIcon from '@mui/icons-material/Assessment';
-import CategoryIcon from '@mui/icons-material/Category';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
-import LocalFireDepartmentIcon from '@mui/icons-material/LocalFireDepartment';
-import EmojiEventsIcon from '@mui/icons-material/EmojiEvents';
 import LockIcon from '@mui/icons-material/Lock';
 import React, { useState, useEffect, useMemo, useRef, useCallback, Suspense } from 'react'
 import AdvancedSearchModal from '../../components/AdvancedSearchModal';
@@ -90,12 +87,14 @@ import { useTrashStore } from '../../stores/useTrashStore'
 import { useNotificationStore } from '../../stores/useNotificationStore'
 import { useClipboardStore } from '../../stores/useClipboardStore'
 import { useMarqueeSelection } from '../../hooks/useMarqueeSelection'
-import { useAnalyticsDB } from '../../hooks/useAnalyticsDB'
 import dynamic from 'next/dynamic'
 
 const NotificationModal = dynamic(() => import('../../components/NotificationModal'), { ssr: false })
 const WorkspaceSettingsModal = dynamic(() => import('../../components/WorkspaceSettingsModal'), { ssr: false })
 const WorkspaceSwitcher = dynamic(() => import('../../components/WorkspaceSwitcher'), { ssr: false })
+const AnalyticsPanel = dynamic(() => import('../../components/AnalyticsPanel'), { ssr: false })
+const ReplaceAssetModal = dynamic(() => import('../../components/ReplaceAssetModal'), { ssr: false })
+const ApiTokensModal = dynamic(() => import('../../components/ApiTokensModal'), { ssr: false })
 import FileIcon from '../../components/FileIcon.jsx'
 import ClientOnly from '../../components/ClientOnly'
 import './dashboard.css'
@@ -132,11 +131,20 @@ function normalizeAssetUrl(url) {
   return `${window.location.origin}${url.startsWith('/') ? '' : '/'}${url}`
 }
 
-function getInlineAssetUrl(url, updatedAt) {
+function splitFileNameParts(name = '') {
+  const lastDot = name.lastIndexOf('.')
+  if (lastDot > 0 && lastDot < name.length - 1) {
+    return { base: name.substring(0, lastDot), ext: name.substring(lastDot).toLowerCase() }
+  }
+  return { base: name, ext: '' }
+}
+
+function getInlineAssetUrl(url, updatedAt, { thumb = false } = {}) {
   const normalized = normalizeAssetUrl(url)
   if (!normalized) return normalized
+  const thumbParam = thumb ? '&thumb=1' : ''
   const versionParam = updatedAt ? `&v=${new Date(updatedAt).getTime()}` : ''
-  return `${normalized}${normalized.includes('?') ? '&' : '?'}inline=1${versionParam}`
+  return `${normalized}${normalized.includes('?') ? '&' : '?'}inline=1${thumbParam}${versionParam}`
 }
 
 
@@ -445,12 +453,9 @@ const DashboardView = () => {
       if (stored) setDismissedRequests(JSON.parse(stored));
     } catch (e) {}
   }, [])
-  const [analyticsTab, setAnalyticsTab] = useState('all');
   const [analyticsSearch, setAnalyticsSearch] = useState('')
-  const [analyticsSearchResults, setAnalyticsSearchResults] = useState(null)
   const [recentSearch, setRecentSearch] = useState('')
   const [analyticsData, setAnalyticsData] = useState([])
-  const { ready: dbReady, initialising: dbInitialising, topFiles, allFiles: dbAllFiles, typeBreakdown, insights, searchFiles: dbSearchFiles } = useAnalyticsDB(analyticsData);
   const [favourites, setFavourites] = useState([])
   const [searchQuery, setSearchQuery] = useState('')
   const saveSearchToHistory = (query) => {
@@ -497,7 +502,9 @@ const DashboardView = () => {
   // ── Upload ───────────────────────────────────────────────────────────────────
   const fileInputRef = useRef(null)
   const folderInputRef = useRef(null)
+  const uploadAbortRef = useRef(null)
   const skipNextPathResolveRef = useRef(false)
+  const prevViewParamRef = useRef(null)
   const prevHasAdvancedSearchRef = useRef(false)
   const [isDragging, setIsDragging] = useState(false)
   const [uploading, setUploading] = useState(false)
@@ -725,10 +732,25 @@ const DashboardView = () => {
     if (!rawPath) return []
     return rawPath.split('/').filter(Boolean).map(p => decodeURIComponent(p))
   }
+  const getCurrentUrl = () => {
+    const qs = searchParams?.toString()
+    return qs ? `${pathname}?${qs}` : (pathname || '/dashboard')
+  }
+  const selectView = (viewName) => {
+    const targetUrl = viewName ? `/dashboard?view=${encodeURIComponent(viewName)}` : '/dashboard'
+    if (getCurrentUrl() !== targetUrl) {
+      router.push(targetUrl)
+    }
+  }
   const navigateToFolder = async (folderId, folderName) => {
     const nextBreadcrumb = await explorerStore.navigateTo(folderId, folderName)
-    skipNextPathResolveRef.current = true
-    router.push(buildDashboardPath(nextBreadcrumb))
+    const nextPath = buildDashboardPath(nextBreadcrumb)
+    if (getCurrentUrl() !== nextPath) {
+      if (pathname !== nextPath) {
+        skipNextPathResolveRef.current = true
+      }
+      router.push(nextPath)
+    }
     setFolderPage(1); setFilePage(1); setSearchQuery(''); setAdvancedFilters({ ...DEFAULT_ADVANCED_FILTERS });
   }
 
@@ -892,42 +914,160 @@ const DashboardView = () => {
   // ── Upload ───────────────────────────────────────────────────────────────────
   const triggerUpload = () => { setActiveDropdown(null); fileInputRef.current?.click() }
   const triggerFolderUpload = () => { setActiveDropdown(null); folderInputRef.current?.click() }
+  const cancelUpload = useCallback(() => {
+    uploadAbortRef.current?.abort()
+  }, [])
+
   const processFiles = async (files) => {
     if (!files.length) return
+    const controller = new AbortController()
+    uploadAbortRef.current = controller
     setUploading(true)
-    for (let i = 0; i < files.length; i++) {
-      setUploadLabel(`${i + 1}/${files.length}`); setUploadPercent(0)
-      try { await explorerStore.uploadImage(files[i], p => setUploadPercent(p)); toast.success(`Uploaded: ${files[i].name}`) }
-      catch (err) { toast.error(err.response?.data?.message || `Failed: ${files[i].name}`) }
+    const total = files.length
+    let completed = 0
+    let failed = 0
+    const fileProgress = new Array(total).fill(0)
+    const updateOverall = () => {
+      const sum = fileProgress.reduce((acc, p) => acc + p, 0)
+      setUploadPercent(Math.round(sum / total))
+      setUploadLabel(`${completed}/${total}`)
     }
+    updateOverall()
+
+    let nextIndex = 0
+    const CONCURRENCY = Math.min(3, total)
+    const worker = async () => {
+      while (nextIndex < total && !controller.signal.aborted) {
+        const idx = nextIndex++
+        const file = files[idx]
+        try {
+          await explorerStore.uploadImage(
+            file,
+            (p) => { fileProgress[idx] = p; updateOverall() },
+            { signal: controller.signal, skipQuotaRefresh: true }
+          )
+          fileProgress[idx] = 100
+          completed++
+          updateOverall()
+          toast.success(`Uploaded: ${file.name}`)
+        } catch (err) {
+          if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError' || controller.signal.aborted) {
+            break
+          }
+          failed++
+          completed++
+          fileProgress[idx] = 100
+          updateOverall()
+          toast.error(err.response?.data?.message || `Failed: ${file.name}`)
+        }
+      }
+    }
+
+    await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()))
+    uploadAbortRef.current = null
     setUploading(false)
-    // Fallback refresh — ensures files always appear even if socket event missed
+    if (controller.signal.aborted) {
+      toast('Upload cancelled')
+    } else if (failed === 0 && total > 1) {
+      toast.success(`Uploaded ${total} files`)
+    }
+    authStore.fetchMe()
     explorerStore.fetchContents()
   }
+
   const processFolderUpload = async (files) => {
     if (!files.length) return
-    // Get root folder name from the first file's webkitRelativePath
+    const controller = new AbortController()
+    uploadAbortRef.current = controller
     const rootFolderName = files[0].webkitRelativePath?.split('/')[0] || 'Uploaded Folder'
     setUploading(true)
-    setUploadLabel(`Creating folder "${rootFolderName}"...`)
-    let folderId = null
+    setUploadLabel(`Creating folders for "${rootFolderName}"...`)
+    setUploadPercent(0)
+
+    const folderMap = new Map()
+    let rootFolderId = null
     try {
-      const folderResult = await explorerStore.createFolder(rootFolderName, explorerStore.currentFolderId)
-      folderId = folderResult?._id || null
+      const rootResult = await explorerStore.createFolder(rootFolderName, explorerStore.currentFolderId)
+      rootFolderId = rootResult?._id || null
+      if (!rootFolderId) throw new Error('Missing root folder ID')
+      folderMap.set(rootFolderName, rootFolderId)
+
+      // Collect and sort unique nested subfolder paths by depth so parents exist before children
+      const dirPaths = new Set()
+      for (const file of files) {
+        const parts = (file.webkitRelativePath || '').split('/').filter(Boolean)
+        parts.pop() // remove filename
+        for (let d = 2; d <= parts.length; d++) {
+          dirPaths.add(parts.slice(0, d).join('/'))
+        }
+      }
+      const sortedDirs = [...dirPaths].sort((a, b) => a.split('/').length - b.split('/').length)
+      for (const dirPath of sortedDirs) {
+        if (controller.signal.aborted) break
+        const parts = dirPath.split('/')
+        const name = parts[parts.length - 1]
+        const parentPath = parts.slice(0, -1).join('/')
+        const parentId = folderMap.get(parentPath) || rootFolderId
+        const created = await explorerStore.createFolder(name, parentId)
+        if (created?._id) folderMap.set(dirPath, created._id)
+      }
       toast.success(`Folder "${rootFolderName}" created`)
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to create folder')
-      setUploading(false); return
+      uploadAbortRef.current = null
+      setUploading(false)
+      return
     }
-    // Navigate into new folder and upload all files there
-    if (folderId) await explorerStore.navigateTo(folderId, rootFolderName)
-    for (let i = 0; i < files.length; i++) {
-      setUploadLabel(`${i + 1}/${files.length}`); setUploadPercent(0)
-      try { await explorerStore.uploadImage(files[i], p => setUploadPercent(p)) }
-      catch (err) { toast.error(err.response?.data?.message || `Failed: ${files[i].name}`) }
+
+    if (rootFolderId) await explorerStore.navigateTo(rootFolderId, rootFolderName)
+
+    const total = files.length
+    let completed = 0
+    const fileProgress = new Array(total).fill(0)
+    const updateOverall = () => {
+      const sum = fileProgress.reduce((acc, p) => acc + p, 0)
+      setUploadPercent(Math.round(sum / total))
+      setUploadLabel(`${completed}/${total}`)
     }
-    toast.success(`Folder upload complete!`)
+    updateOverall()
+
+    let nextIndex = 0
+    const CONCURRENCY = Math.min(3, total)
+    const worker = async () => {
+      while (nextIndex < total && !controller.signal.aborted) {
+        const idx = nextIndex++
+        const file = files[idx]
+        const parts = (file.webkitRelativePath || '').split('/').filter(Boolean)
+        parts.pop()
+        const targetFolderId = folderMap.get(parts.join('/')) || rootFolderId
+        try {
+          await explorerStore.uploadImage(
+            file,
+            (p) => { fileProgress[idx] = p; updateOverall() },
+            { folderId: targetFolderId, signal: controller.signal, skipQuotaRefresh: true }
+          )
+          fileProgress[idx] = 100
+          completed++
+          updateOverall()
+        } catch (err) {
+          if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError' || controller.signal.aborted) {
+            break
+          }
+          completed++
+          fileProgress[idx] = 100
+          updateOverall()
+          toast.error(err.response?.data?.message || `Failed: ${file.name}`)
+        }
+      }
+    }
+
+    await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()))
+    uploadAbortRef.current = null
     setUploading(false)
+    if (controller.signal.aborted) toast('Folder upload cancelled')
+    else toast.success('Folder upload complete!')
+    authStore.fetchMe()
+    explorerStore.fetchContents()
   }
   const handleUpload = async (e) => {
     const files = Array.from(e.target.files)
@@ -981,24 +1121,49 @@ const DashboardView = () => {
     catch (err) { setModal(p => ({ ...p, error: err.response?.data?.message || 'Failed', loading: false })) }
   }
   const openReplaceImage = (img) => {
+    const filenameParts = splitFileNameParts(img.filename || '')
+    const originalParts = splitFileNameParts(img.originalName || '')
+    const expectedExt = filenameParts.ext || originalParts.ext
+    const baseName = originalParts.ext === expectedExt ? originalParts.base : (img.originalName || '')
     setModal({
       newFolder: false, renameFolder: false, renameImage: false, replaceImage: true, moveImage: false, moveFolder: false,
-      folderName: '', imageName: img.originalName || '', targetFolderId: null, replaceFile: null, replaceProgress: 0,
+      folderName: '', imageName: baseName, imageExt: expectedExt, targetFolderId: null, replaceFile: null, replaceProgress: 0,
       targetItem: img, error: '', loading: false,
       viewer: { isOpen: false, type: '', url: '', title: '', content: '', downloadUrl: '', zipData: null, extension: '', mimeType: '', assetObj: null }
     })
+  }
+  const handleSelectReplaceFile = (file) => {
+    if (!file || modal.loading) return
+    const expectedExt = modal.imageExt || ''
+    const uploadedExt = splitFileNameParts(file.name || '').ext
+    if (expectedExt && uploadedExt !== expectedExt) {
+      const msg = `Only "${expectedExt}" files can replace this asset (selected "${uploadedExt || 'no extension'}").`
+      setModal(p => ({ ...p, replaceFile: null, error: msg }))
+      toast.error(msg)
+      return
+    }
+    if (!expectedExt && uploadedExt) {
+      const msg = `This asset has no extension and cannot be replaced with a "${uploadedExt}" file.`
+      setModal(p => ({ ...p, replaceFile: null, error: msg }))
+      toast.error(msg)
+      return
+    }
+    setModal(p => ({ ...p, replaceFile: file, error: '' }))
   }
   const submitReplaceImage = async () => {
     if (!modal.targetItem || !modal.replaceFile) {
       setModal(p => ({ ...p, error: 'Please select a replacement file' }))
       return
     }
+    const nextName = modal.imageName.trim()
+      ? `${modal.imageName.trim()}${modal.imageExt || ''}`
+      : modal.targetItem.originalName
     setModal(p => ({ ...p, loading: true, error: '', replaceProgress: 0 }))
     try {
       const updated = await explorerStore.replaceImage(
         modal.targetItem._id,
         modal.replaceFile,
-        modal.imageName,
+        nextName,
         (pct) => setModal(p => ({ ...p, replaceProgress: pct }))
       )
       setAnalyticsData(prev => prev.map(img => img._id === updated._id ? updated : img))
@@ -1246,6 +1411,33 @@ const DashboardView = () => {
 
 
 
+  // Sync sidebar view state with ?view= query param so browser Back/Forward traverses views & folders
+  useEffect(() => {
+    const viewParam = searchParams.get('view')
+    const prevView = prevViewParamRef.current
+    prevViewParamRef.current = viewParam
+
+    setShowRecent(viewParam === 'recent')
+    setShowFavourites(viewParam === 'favourites')
+    setShowSharedWorkspaces(viewParam === 'workspaces')
+    setShowAnalytics(viewParam === 'analytics')
+    setShowTrash(viewParam === 'trash')
+    setShowStorageRequests(viewParam === 'storage-requests')
+
+    if (viewParam === 'recent') {
+      setSearchQuery('')
+      explorerStore.fetchContents({ recent: true })
+    } else if (viewParam === 'analytics') {
+      workspaceStore.setCurrentWorkspace(null)
+    } else if (viewParam === 'trash') {
+      trashStore.fetchTrash()
+    } else if (viewParam === 'storage-requests') {
+      fetchStorageRequests()
+    } else if (!viewParam && prevView === 'recent' && pathname === '/dashboard') {
+      explorerStore.fetchContents()
+    }
+  }, [searchParams]) // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     explorerStore.fetchAllFolders()
   }, [workspaceStore.currentWorkspace?._id])
@@ -1257,6 +1449,7 @@ const DashboardView = () => {
   }, [])
 
   useEffect(() => {
+    if (searchParams.get('view')) return
     if (skipNextPathResolveRef.current) {
       skipNextPathResolveRef.current = false
       return
@@ -1306,16 +1499,58 @@ const DashboardView = () => {
       .catch(err => console.error('Failed to load analytics', err))
   }, [currentWorkspace?._id])
 
-  // Debounced DuckDB search
+  // Keyboard shortcuts for explorer & modals
   useEffect(() => {
-    if (!dbReady) return
-    if (!analyticsSearch.trim()) { setAnalyticsSearchResults(null); return }
-    const timer = setTimeout(async () => {
-      const results = await dbSearchFiles(analyticsSearch)
-      setAnalyticsSearchResults(results)
-    }, 250)
-    return () => clearTimeout(timer)
-  }, [analyticsSearch, dbReady, dbSearchFiles])
+    const onKeyDown = (e) => {
+      const tag = e.target?.tagName
+      const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable
+
+      if (e.key === 'Escape') {
+        setContextMenu(null)
+        setActiveDropdown(null)
+        setActiveCtx(null)
+        if (showApiTokens) { setShowApiTokens(false); return }
+        if (isAdvancedSearchOpen) { setIsAdvancedSearchOpen(false); return }
+        if (showWorkspaceSettings) { setShowWorkspaceSettings(false); return }
+        if (showNotifications) { setShowNotifications(false); return }
+        if (!modal.loading && (modal.newFolder || modal.renameFolder || modal.renameImage || modal.replaceImage || modal.moveImage || modal.moveFolder || modal.viewer?.isOpen)) {
+          closeModals()
+        }
+        return
+      }
+
+      if (isTyping || !isExplorerView || isViewer) return
+
+      const mod = e.ctrlKey || e.metaKey
+      if ((e.key === 'Delete' || e.key === 'Backspace') && explorerStore.selectedIds.length > 0) {
+        const selectedAssets = explorerStore.images.filter(img => explorerStore.selectedIds.includes(img._id) && !img.isTrashed)
+        if (selectedAssets.length > 0) {
+          e.preventDefault()
+          deleteContextAssets(selectedAssets)
+        }
+      } else if (mod && e.key.toLowerCase() === 'c' && explorerStore.selectedIds.length > 0) {
+        const selectedAssets = explorerStore.images.filter(img => explorerStore.selectedIds.includes(img._id) && !img.isTrashed)
+        if (selectedAssets.length > 0) {
+          e.preventDefault()
+          clipboardStore.setClipboard('copy', 'asset', selectedAssets)
+          toast.success(selectedAssets.length > 1 ? `Copied ${selectedAssets.length} items` : 'Copied to clipboard')
+        }
+      } else if (mod && e.key.toLowerCase() === 'x' && explorerStore.selectedIds.length > 0) {
+        const selectedAssets = explorerStore.images.filter(img => explorerStore.selectedIds.includes(img._id) && !img.isTrashed)
+        if (selectedAssets.length > 0) {
+          e.preventDefault()
+          clipboardStore.setClipboard('cut', 'asset', selectedAssets)
+          toast.success(selectedAssets.length > 1 ? `Cut ${selectedAssets.length} items` : 'Cut to clipboard')
+        }
+      } else if (mod && e.key.toLowerCase() === 'v' && clipboardStore.clipboard && ['copy', 'cut'].includes(clipboardStore.clipboard.action)) {
+        e.preventDefault()
+        handlePaste()
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  })
 
   useEffect(() => {
     const token = localStorage.getItem('cdn_token')
@@ -1571,18 +1806,18 @@ const DashboardView = () => {
             </button>
 
             
-            <button className={`tcdn-sidebar-item ${showRecent ? 'active' : ''}`} onClick={() => { setShowRecent(true); setShowFavourites(false); setShowTrash(false); setShowSharedWorkspaces(false); setShowAnalytics(false); setShowStorageRequests(false); setSearchQuery(''); explorerStore.fetchContents({ recent: true }); }}>
+            <button className={`tcdn-sidebar-item ${showRecent ? 'active' : ''}`} onClick={() => selectView('recent')}>
               <div className="tcdn-sidebar-item-icon"><AccessTimeIcon sx={{ fontSize: 20 }} /></div>
               <span className="tcdn-sidebar-item-label">Recent</span>
             </button>
 
-            <button className={`tcdn-sidebar-item ${showFavourites ? 'active' : ''}`} onClick={() => { setShowRecent(false); setShowFavourites(true); setShowTrash(false); setShowSharedWorkspaces(false); setShowAnalytics(false); setShowStorageRequests(false) }}>
+            <button className={`tcdn-sidebar-item ${showFavourites ? 'active' : ''}`} onClick={() => selectView('favourites')}>
               <div className="tcdn-sidebar-item-icon"><StarIcon sx={{ fontSize: 20 }} /></div>
               <span className="tcdn-sidebar-item-label">Favourites</span>
               {favourites.length > 0 && <span className="tcdn-sidebar-badge">{favourites.length}</span>}
             </button>
             
-            <button className={`tcdn-sidebar-item ${showSharedWorkspaces ? 'active' : ''}`} onClick={() => { setShowSharedWorkspaces(true); setShowFavourites(false); setShowTrash(false); setShowRecent(false); setShowAnalytics(false); setShowStorageRequests(false); setShowAnalytics(false); setShowStorageRequests(false) }}>
+            <button className={`tcdn-sidebar-item ${showSharedWorkspaces ? 'active' : ''}`} onClick={() => selectView('workspaces')}>
               <div className="tcdn-sidebar-item-icon"><GroupIcon sx={{ fontSize: 20 }} /></div>
               <span className="tcdn-sidebar-item-label">Shared Workspaces</span>
               {workspaceStore.workspaces.length > 0 && <span className="tcdn-sidebar-badge">{workspaceStore.workspaces.length}</span>}
@@ -1590,20 +1825,17 @@ const DashboardView = () => {
 
            
 
-            <button className={`tcdn-sidebar-item ${showAnalytics ? 'active' : ''}`} onClick={() => { 
-                workspaceStore.setCurrentWorkspace(null);
-                setShowAnalytics(true); setShowTrash(false); setShowFavourites(false); setShowRecent(false); setShowSharedWorkspaces(false); setShowStorageRequests(false);
-            }}>
+            <button className={`tcdn-sidebar-item ${showAnalytics ? 'active' : ''}`} onClick={() => selectView('analytics')}>
               <div className="tcdn-sidebar-item-icon"><AssessmentIcon sx={{ fontSize: 20 }} /></div>
               <span className="tcdn-sidebar-item-label">Analytics</span>
             </button>
             
-             <button className={`tcdn-sidebar-item ${showTrash ? 'active' : ''}`} onClick={() => { setShowTrash(true); setShowFavourites(false); setShowSharedWorkspaces(false); setShowAnalytics(false); setShowRecent(false); setShowStorageRequests(false); trashStore.fetchTrash() }}>
+             <button className={`tcdn-sidebar-item ${showTrash ? 'active' : ''}`} onClick={() => selectView('trash')}>
               <div className="tcdn-sidebar-item-icon"><DeleteIcon sx={{ fontSize: 20 }} /></div>
               <span className="tcdn-sidebar-item-label">Trash</span>
             </button>
             
-            <button className={`tcdn-sidebar-item ${showStorageRequests ? 'active' : ''}`} onClick={() => { setShowStorageRequests(true); setShowTrash(false); setShowFavourites(false); setShowSharedWorkspaces(false); setShowAnalytics(false); setShowRecent(false); fetchStorageRequests() }}>
+            <button className={`tcdn-sidebar-item ${showStorageRequests ? 'active' : ''}`} onClick={() => selectView('storage-requests')}>
               <div className="tcdn-sidebar-item-icon"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 -960 960 960" fill="currentColor"><path d="M260-160q-91 0-155.5-63T40-377q0-78 47-139t123-78q25-92 100-149t170-57q117 0 198.5 81.5T760-520q69 8 114.5 59.5T920-340q0 75-52.5 127.5T740-160H260Zm0-80h480q42 0 71-29t29-71q0-42-29-71t-71-29h-60v-80q0-83-58.5-141.5T480-720q-83 0-141.5 58.5T280-520h-20q-58 0-99 41t-41 99q0 58 41 99t99 41Zm220-240Zm28.5 148.5Q520-343 520-360t-11.5-28.5Q497-400 480-400t-28.5 11.5Q440-377 440-360t11.5 28.5Q463-320 480-320t28.5-11.5ZM440-460h80v-180h-80v180Z"/></svg></div>
               <span className="tcdn-sidebar-item-label">Storage Requests</span>
             </button>
@@ -1627,7 +1859,7 @@ const DashboardView = () => {
                 </div>
                 <div className="tcdn-storage-text"><strong>{formatSize(authStore.user?.usedBytes)}</strong> of {formatSize(authStore.user?.quotaBytes)}</div>
                 <div className="tcdn-storage-bar-track"><div className="tcdn-storage-bar-fill" style={{ width: `${usagePercent}%` }} /></div>
-                <div className="tcdn-storage-sub">Includes items in <span onClick={() => { setShowTrash(true); setShowFavourites(false); setShowSharedWorkspaces(false); trashStore.fetchTrash() }} className="tcdn-link">Trash Bin</span></div>
+                <div className="tcdn-storage-sub">Includes items in <span onClick={() => selectView('trash')} className="tcdn-link">Trash Bin</span></div>
                 
                   {authStore.user?.role !== 'admin' && (
                     <button onClick={openStorageRequestModal} className="tcdn-btn-api" style={{ width: '100%', marginTop: '16px', justifyContent: 'center' }}>
@@ -1669,7 +1901,7 @@ const DashboardView = () => {
                             <ChevronRightIcon sx={{ fontSize: 12, color: '#475569',  flexShrink: 0  }} />
                             <span
                               style={{ cursor: 'pointer', color: '#2563eb', whiteSpace: 'nowrap' }}
-                              onClick={() => { setShowTrash(false); setShowFavourites(false); setShowRecent(false); setShowAnalytics(false); setShowStorageRequests(false); navigateToFolder(null, null) }}
+                              onClick={() => navigateToFolder(null, null)}
                             >Root</span>
                           </>
                         ) : (
@@ -1681,13 +1913,13 @@ const DashboardView = () => {
                       </>
                     ) : (
                       <>
-                        <GroupIcon sx={{ fontSize: 14, color: '#2563eb', cursor: 'pointer', flexShrink: 0 }} onClick={() => { setShowSharedWorkspaces(true); setShowFavourites(false); setShowTrash(false); setShowRecent(false); setShowAnalytics(false); setShowStorageRequests(false) }} />
-                        <span style={{ cursor: 'pointer', color: '#2563eb', whiteSpace: 'nowrap' }} onClick={() => { setShowSharedWorkspaces(true); setShowFavourites(false); setShowTrash(false); setShowRecent(false); setShowAnalytics(false); setShowStorageRequests(false) }}>Shared Workspaces</span>
+                        <GroupIcon sx={{ fontSize: 14, color: '#2563eb', cursor: 'pointer', flexShrink: 0 }} onClick={() => selectView('workspaces')} />
+                        <span style={{ cursor: 'pointer', color: '#2563eb', whiteSpace: 'nowrap' }} onClick={() => selectView('workspaces')}>Shared Workspaces</span>
                         
                         <ChevronRightIcon sx={{ fontSize: 12, color: '#475569',  flexShrink: 0  }} />
                         <span 
                           style={{ cursor: explorerStore.breadcrumb.length === 0 ? 'default' : 'pointer', color: explorerStore.breadcrumb.length === 0 ? '#1e293b' : '#2563eb', fontWeight: explorerStore.breadcrumb.length === 0 ? 600 : 'normal', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: '5px' }} 
-                          onClick={() => { setShowTrash(false); setShowFavourites(false); setShowRecent(false); navigateToFolder(null, null) }}
+                          onClick={() => navigateToFolder(null, null)}
                         >
                           <WorkIcon sx={{ fontSize: 12, color: explorerStore.breadcrumb.length === 0 ? '#1e293b' : '#2563eb' }} /> {currentWorkspace.name}
                         </span>
@@ -1697,7 +1929,7 @@ const DashboardView = () => {
                     {explorerStore.breadcrumb.map((crumb, idx) => (
                       <React.Fragment key={crumb._id + '_' + idx}>
                         <ChevronRightIcon sx={{ fontSize: 12, color: '#475569',  flexShrink: 0  }} />
-                        <span style={{ cursor: 'pointer', color: '#2563eb', whiteSpace: 'nowrap' }} onClick={() => { setShowTrash(false); setShowFavourites(false); setShowRecent(false); navigateToFolder(crumb._id, crumb.name) }}>{crumb.name}</span>
+                        <span style={{ cursor: 'pointer', color: '#2563eb', whiteSpace: 'nowrap' }} onClick={() => navigateToFolder(crumb._id, crumb.name)}>{crumb.name}</span>
                       </React.Fragment>
                     ))}
                   </>
@@ -1823,9 +2055,16 @@ const DashboardView = () => {
 
             {uploading && (
               <div className="tcdn-upload-bar">
-                <AutorenewIcon sx={{ fontSize: 14 }} />
+                <AutorenewIcon className="spin" sx={{ fontSize: 14 }} />
                 <span>Uploading {uploadLabel}... {uploadPercent}%</span>
                 <div className="tcdn-upload-track"><div className="tcdn-upload-fill" style={{ width: `${uploadPercent}%` }} /></div>
+                <button
+                  type="button"
+                  onClick={cancelUpload}
+                  style={{ marginLeft: 'auto', padding: '2px 10px', borderRadius: '6px', border: '1px solid #fecaca', background: '#fef2f2', color: '#dc2626', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}
+                >
+                  Cancel
+                </button>
               </div>
             )}
 
@@ -1854,7 +2093,7 @@ const DashboardView = () => {
                   ) : (
                     <div className="tcdn-folders-grid">
                       {filteredSharedWorkspaces.map(ws => (
-                        <div key={ws._id} className="tcdn-folder-card" onClick={() => { workspaceStore.setCurrentWorkspace(ws); setShowSharedWorkspaces(false); router.push('/dashboard') }}>
+                        <div key={ws._id} className="tcdn-folder-card" onClick={() => { workspaceStore.setCurrentWorkspace(ws); navigateToFolder(null, null) }}>
                           <div className="tcdn-folder-card-top">
                             <div className="tcdn-folder-icon-wrap"><WorkIcon sx={{ fontSize: 24, color: '#2563eb' }} /></div>
                             <span onClick={e => { 
@@ -1917,10 +2156,10 @@ const DashboardView = () => {
                               <div key={file._id + '_' + idx} className="tcdn-file-card tcdn-recent-card" onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setContextMenu({ x: e.clientX, y: e.clientY, type: "asset", target: file }) }}>
                                 <div className="tcdn-file-thumb" style={{ height:`${thumbH[viewMode] || 140}px` }} onDoubleClick={(e)=>{ e.stopPropagation(); openAsset(file)}}>
                                   {file.type === 'video' ? 
-                                    <video src={getInlineAssetUrl(file.cdnUrl, file.updatedAt)} muted onMouseOver={e=>e.target.play()} onMouseOut={e=>{e.target.pause();e.target.currentTime=0}}/> :
+                                    <video src={getInlineAssetUrl(file.cdnUrl, file.updatedAt)} preload="none" muted onMouseOver={e=>e.target.play()} onMouseOut={e=>{e.target.pause();e.target.currentTime=0}}/> :
                                    (file.type === 'document' || file.type === 'audio' || file.type === 'binary' || file.type === 'code') ? 
                                     <div className="tcdn-doc-thumb"><FileIcon size={48} extension={file.originalName?.split('.').pop()} mimeType={file.mimeType} /></div> :
-                                   <img src={getInlineAssetUrl(file.cdnUrl, file.updatedAt)} alt={file.originalName} loading="lazy" />
+                                   <img src={getInlineAssetUrl(file.cdnUrl, file.updatedAt, { thumb: true })} alt={file.originalName} loading="lazy" />
                                   }
                                   {file.type === 'video' && <div className="tcdn-video-badge"><MovieIcon sx={{ fontSize: 10 }} /></div>}
                                   <div className="tcdn-thumb-overlay" style={{ gap: '12px' }}>
@@ -1981,7 +2220,7 @@ const DashboardView = () => {
                       {favourites.map((fav, idx) => (
                         <div key={fav._id + '_' + idx} className="tcdn-fav-card" onClick={() => {
                           if (fav.type === 'folder') {
-                            explorerStore.navigateTo(fav._id, fav.name); setShowFavourites(false)
+                            navigateToFolder(fav._id, fav.name)
                           } else {
                             openAsset({ ...fav, type: fav.mimeType?.startsWith('image') ? 'image' : fav.mimeType?.startsWith('video') ? 'video' : 'document', originalName: fav.name || fav.originalName })
                           }
@@ -1997,198 +2236,14 @@ const DashboardView = () => {
                 </div>
               )}
 
-              {/* Analytics View */}
-              {showAnalytics && (() => {
-                const tabBtnStyle = (active) => ({
-                  padding: '8px 18px', border: active ? 'none' : '1.5px solid #e2e8f0',
-                  background: active ? '#2563eb' : '#fff', color: active ? '#fff' : '#475569',
-                  borderRadius: '10px', fontSize: '13px', fontWeight: 700, cursor: 'pointer',
-                  boxShadow: active ? '0 2px 8px rgba(37,99,235,0.25)' : 'none',
-                  transition: 'all 0.2s', fontFamily: 'inherit',
-                })
-
-                // Determine files to show in All/Top10 tab
-                const displayFiles = analyticsTab === 'all'
-                  ? (analyticsSearchResults !== null ? analyticsSearchResults : dbAllFiles)
-                  : topFiles
-
-                const maxViews = Math.max(1, ...displayFiles.map(f => f.views || 0))
-                const totalViewsAll = insights?.total_views || 0
-
-                // Loading state
-                if (!dbReady) {
-                  return (
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '40vh', gap: '16px', color: '#64748b' }}>
-                      <div style={{ width: 40, height: 40, border: '3px solid #e2e8f0', borderTopColor: '#2563eb', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
-                      <style>{`@keyframes spin{100%{transform:rotate(360deg)}}`}</style>
-                      <span style={{ fontSize: '14px', fontWeight: 600 }}>
-                        {dbInitialising ? 'Initialising analytics…' : 'Loading analytics data…'}
-                      </span>
-                    </div>
-                  )
-                }
-
-                return (
-                  <div>
-                    {/* Tab Bar */}
-                    <div className="tcdn-section-header" style={{ paddingTop: '4px', marginBottom: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                        {[['all','All Files'],['top10','Top 10'],['bytype','By Type'],['insights','Insights']].map(([key, label]) => (
-                          <button key={key} onClick={() => setAnalyticsTab(key)} style={tabBtnStyle(analyticsTab === key)}>{label}</button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* ── All Files + Top 10 shared list ── */}
-                    {(analyticsTab === 'all' || analyticsTab === 'top10') && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                        {displayFiles.length === 0 && (
-                          <div style={{ padding: '48px', textAlign: 'center', color: '#64748b', background: '#fff', borderRadius: '20px', border: '2px dashed #cbd5e1' }}>
-                            <AssessmentIcon sx={{ fontSize: 56, color: '#e2e8f0', marginBottom: '16px', display: 'block', margin: '0 auto 16px' }} />
-                            <div style={{ fontSize: '16px', fontWeight: 600, color: '#475569' }}>
-                              {analyticsTab === 'top10' ? 'No views recorded yet.' : 'No files found.'}
-                            </div>
-                            <div style={{ fontSize: '13px', marginTop: '6px' }}>Direct asset renders and dashboard previews are counted.</div>
-                          </div>
-                        )}
-                        {displayFiles.map((file, idx) => {
-                          const percent = ((file.views || 0) / maxViews) * 100
-                          const ext = file.ext || file.name?.split('.').pop()?.toLowerCase() || ''
-                          let badge = null
-                          if (analyticsTab === 'top10' && idx < 3) {
-                            const badgeStyle = { color: '#fff', width: 22, height: 22, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, marginLeft: '8px' }
-                            const badgePresets = [
-                              { Icon: EmojiEventsIcon, background: 'linear-gradient(135deg,#fbbf24,#f59e0b)', shadow: '0 2px 6px rgba(245,158,11,0.4)' },
-                              { Icon: EmojiEventsIcon, background: 'linear-gradient(135deg,#cbd5e1,#94a3b8)', shadow: '0 2px 6px rgba(148,163,184,0.4)' },
-                              { Icon: EmojiEventsIcon, background: 'linear-gradient(135deg,#d97706,#b45309)', shadow: '0 2px 6px rgba(180,83,9,0.4)' },
-                            ]
-                            const { Icon, background, shadow } = badgePresets[idx]
-                            badge = <div style={{ ...badgeStyle, background, boxShadow: shadow }}><Icon sx={{ fontSize: 14 }} /></div>
-                          }
-                          const assetObj = analyticsData.find(a => a._id === file.id) || { _id: file.id, originalName: file.name, mimeType: file.mime_type }
-                          return (
-                            <div key={file.id + '_' + idx}
-                              style={{ background: '#fff', borderRadius: '14px', border: '1.5px solid #e2e8f0', padding: '14px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', transition: 'all 0.2s', boxShadow: '0 1px 6px rgba(15,23,42,0.04)' }}
-                              onClick={() => openAsset(assetObj)}
-                              onMouseOver={e => { e.currentTarget.style.transform = 'translateY(-2px)'; e.currentTarget.style.boxShadow = '0 8px 20px rgba(15,23,42,0.09)'; e.currentTarget.style.borderColor = '#c7d7fc' }}
-                              onMouseOut={e => { e.currentTarget.style.transform = 'none'; e.currentTarget.style.boxShadow = '0 1px 6px rgba(15,23,42,0.04)'; e.currentTarget.style.borderColor = '#e2e8f0' }}
-                            >
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '14px', minWidth: 0 }}>
-                                <div style={{ fontSize: '15px', fontWeight: 800, color: '#c7d5ef', width: '26px', textAlign: 'right', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>{idx + 1}.</div>
-                                <div style={{ width: 46, height: 46, borderRadius: '12px', background: 'linear-gradient(135deg,#eff6ff,#dbeafe)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                                  <FileIcon size={26} extension={ext} mimeType={file.mime_type} />
-                                </div>
-                                <div style={{ minWidth: 0 }}>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '3px' }}>
-                                    <div style={{ fontWeight: 700, color: '#0f172a', fontSize: '13.5px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '320px' }}>{file.name}</div>
-                                    {badge}
-                                  </div>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', color: '#2563eb', background: '#eff6ff', padding: '2px 8px', borderRadius: '5px', fontWeight: 600 }}>
-                                      <FolderIcon sx={{ fontSize: 12 }} /> {file.folder_name || 'Root'}
-                                    </span>
-                                    <span style={{ fontSize: '11px', color: '#94a3b8', fontWeight: 600, textTransform: 'uppercase' }}>{ext}</span>
-                                  </div>
-                                </div>
-                              </div>
-                              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', minWidth: '130px', flexShrink: 0 }}>
-                                <div style={{ fontSize: '20px', fontWeight: 900, color: '#0f172a', display: 'flex', alignItems: 'baseline', gap: '5px' }}>
-                                  {(file.views || 0).toLocaleString()} <span style={{ fontSize: '10px', color: '#64748b', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.8px' }}>Views</span>
-                                </div>
-                                <div style={{ width: '100%', height: '5px', background: '#f1f5f9', borderRadius: '5px', marginTop: '8px', overflow: 'hidden' }}>
-                                  <div style={{ width: `${percent}%`, height: '100%', background: 'linear-gradient(90deg,#60a5fa,#2563eb)', borderRadius: '5px', transition: 'width 0.6s ease-out' }} />
-                                </div>
-                              </div>
-                            </div>
-                          )
-                        })}
-                      </div>
-                    )}
-
-                    {/* ── By Type tab ── */}
-                    {analyticsTab === 'bytype' && (
-                      <div>
-                        <div style={{ marginBottom: '16px', fontSize: '13px', color: '#64748b', fontWeight: 600 }}>
-                          Counts reflect successful direct renders and dashboard previews per file type.
-                        </div>
-                        {typeBreakdown.length === 0 ? (
-                          <div style={{ padding: '48px', textAlign: 'center', color: '#64748b', background: '#fff', borderRadius: '20px', border: '2px dashed #cbd5e1' }}>
-                            <AssessmentIcon sx={{ fontSize: 56, color: '#e2e8f0', display: 'block', margin: '0 auto 16px' }} />
-                            <div style={{ fontSize: '16px', fontWeight: 600 }}>No data yet</div>
-                          </div>
-                        ) : (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                            {typeBreakdown.map((row, idx) => {
-                              const maxT = Math.max(1, ...typeBreakdown.map(r => r.total_views || 0))
-                              const pct = ((row.total_views || 0) / maxT) * 100
-                              const colors = ['#2563eb','#7c3aed','#0891b2','#059669','#d97706','#dc2626','#db2777','#64748b']
-                              const color = colors[idx % colors.length]
-                              return (
-                                <div key={row.file_type} style={{ background: '#fff', borderRadius: '14px', border: '1.5px solid #e2e8f0', padding: '16px 20px', boxShadow: '0 1px 4px rgba(15,23,42,0.04)' }}>
-                                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                                      <div style={{ width: 10, height: 10, borderRadius: '50%', background: color, flexShrink: 0 }} />
-                                      <span style={{ fontWeight: 800, fontSize: '14px', color: '#0f172a', textTransform: 'uppercase', letterSpacing: '0.5px' }}>{row.file_type || 'Unknown'}</span>
-                                    </div>
-                                    <div style={{ display: 'flex', gap: '24px', fontSize: '13px', fontWeight: 700 }}>
-                                      <span style={{ color: '#475569' }}>{Number(row.total_files || 0).toLocaleString()} <span style={{ color: '#94a3b8', fontWeight: 500, fontSize: '11px' }}>files</span></span>
-                                      <span style={{ color }}>{Number(row.total_views || 0).toLocaleString()} <span style={{ color: '#94a3b8', fontWeight: 500, fontSize: '11px' }}>views</span></span>
-                                    </div>
-                                  </div>
-                                  <div style={{ width: '100%', height: '8px', background: '#f1f5f9', borderRadius: '8px', overflow: 'hidden' }}>
-                                    <div style={{ width: `${pct}%`, height: '100%', background: color, borderRadius: '8px', transition: 'width 0.6s ease-out', opacity: 0.85 }} />
-                                  </div>
-                                </div>
-                              )
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {/* ── Insights tab ── */}
-                    {analyticsTab === 'insights' && (
-                      <div>
-                        {!insights ? (
-                          <div style={{ padding: '48px', textAlign: 'center', color: '#64748b' }}>Loading insights…</div>
-                        ) : (
-                          <div>
-                            {/* Summary stat cards */}
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', marginBottom: '24px' }}>
-                              {[
-                                { label: 'Total Files', value: Number(insights.total_files || 0).toLocaleString(), Icon: FolderIcon, color: '#2563eb', bg: '#eff6ff' },
-                                { label: 'Total Views', value: Number(insights.total_views || 0).toLocaleString(), Icon: VisibilityIcon, color: '#7c3aed', bg: '#f5f3ff' },
-                                { label: 'Unique File Types', value: Number(insights.unique_types || 0).toLocaleString(), Icon: CategoryIcon, color: '#0891b2', bg: '#ecfeff' },
-                                { label: 'Peak Views (1 File)', value: Number(insights.max_views || 0).toLocaleString(), Icon: LocalFireDepartmentIcon, color: '#d97706', bg: '#fffbeb' },
-                              ].map(card => (
-                                <div key={card.label} style={{ background: '#fff', borderRadius: '16px', border: '1.5px solid #e2e8f0', padding: '20px 24px', boxShadow: '0 2px 8px rgba(15,23,42,0.04)' }}>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
-                                    <div style={{ width: 38, height: 38, borderRadius: '10px', background: card.bg, color: card.color, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><card.Icon sx={{ fontSize: 20 }} /></div>
-                                    <span style={{ fontSize: '12px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.5px' }}>{card.label}</span>
-                                  </div>
-                                  <div style={{ fontSize: '28px', fontWeight: 900, color: card.color, letterSpacing: '-1px' }}>{card.value}</div>
-                                </div>
-                              ))}
-                            </div>
-
-                            {/* Top file & top type */}
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
-                              <div style={{ background: '#fff', borderRadius: '16px', border: '1.5px solid #e2e8f0', padding: '20px 24px', boxShadow: '0 2px 8px rgba(15,23,42,0.04)' }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '11px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '8px' }}><EmojiEventsIcon sx={{ fontSize: 14 }} /> Most Requested File</div>
-                                <div style={{ fontWeight: 700, color: '#0f172a', fontSize: '14px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{insights.top_file || '—'}</div>
-                              </div>
-                              <div style={{ background: '#fff', borderRadius: '16px', border: '1.5px solid #e2e8f0', padding: '20px 24px', boxShadow: '0 2px 8px rgba(15,23,42,0.04)' }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '11px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '8px' }}><AssessmentIcon sx={{ fontSize: 14 }} /> Top File Type by Views</div>
-                                <div style={{ fontWeight: 900, color: '#2563eb', fontSize: '22px', textTransform: 'uppercase' }}>{insights.top_type || '—'}</div>
-                              </div>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )
-              })()}
+              {/* Analytics View (lazy-loaded with DuckDB-WASM) */}
+              {showAnalytics && (
+                <AnalyticsPanel
+                  analyticsData={analyticsData}
+                  analyticsSearch={analyticsSearch}
+                  onOpenAsset={openAsset}
+                />
+              )}
 
 
 
@@ -2617,10 +2672,10 @@ const DashboardView = () => {
 }}>
                             <div className="tcdn-file-thumb" style={{ height:`${thumbH[viewMode]}px` }}>
                               {image.type==='video'
-                                ? <video src={getInlineAssetUrl(image.cdnUrl, image.updatedAt)} muted onMouseOver={e=>e.target.play()} onMouseOut={e=>{e.target.pause();e.target.currentTime=0}}/>
+                                ? <video src={getInlineAssetUrl(image.cdnUrl, image.updatedAt)} preload="none" muted onMouseOver={e=>e.target.play()} onMouseOut={e=>{e.target.pause();e.target.currentTime=0}}/>
                                 : (image.type==='document' || image.type==='audio' || image.type==='binary' || image.type==='code')
                                   ? <div className="tcdn-doc-thumb"><FileIcon size={48} extension={image.originalName?.split('.').pop()} mimeType={image.mimeType} /></div>
-                                  : <img src={getInlineAssetUrl(image.cdnUrl, image.updatedAt)} alt={image.originalName} loading="lazy"/>}
+                                  : <img src={getInlineAssetUrl(image.cdnUrl, image.updatedAt, { thumb: true })} alt={image.originalName} loading="lazy"/>}
                               {image.type==='video'&&<div className="tcdn-video-badge"><MovieIcon sx={{ fontSize: 10 }} /></div>}
                               <div className="tcdn-thumb-overlay" style={{ gap: '12px' }}>
                                 <button className="tcdn-overlay-btn" onClick={(e) => { e.stopPropagation(); openInNewTab(image) }} title="Open in new tab"><OpenInNewIcon sx={{ fontSize: 16 }} /></button>
@@ -2707,7 +2762,7 @@ const DashboardView = () => {
                   ))}
                   {sortedImages.map((image, idx) => (
                     <div key={image._id + '_' + idx} className="tcdn-list-item" onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setContextMenu({ x: e.clientX, y: e.clientY, type: "asset", target: image }) }}>
-                      <div className="tcdn-list-thumb">{image.type==='video'?<MovieIcon sx={{ fontSize: 14, color: '#5c9eff' }} />:(image.type==='document' || image.type==='audio' || image.type==='binary' || image.type==='code')?<FileIcon size={18} extension={image.originalName?.split('.').pop()} mimeType={image.mimeType} />:<img src={getInlineAssetUrl(image.cdnUrl, image.updatedAt)} alt="" loading="lazy"/>}</div>
+                      <div className="tcdn-list-thumb">{image.type==='video'?<MovieIcon sx={{ fontSize: 14, color: '#5c9eff' }} />:(image.type==='document' || image.type==='audio' || image.type==='binary' || image.type==='code')?<FileIcon size={18} extension={image.originalName?.split('.').pop()} mimeType={image.mimeType} />:<img src={getInlineAssetUrl(image.cdnUrl, image.updatedAt, { thumb: true })} alt="" loading="lazy"/>}</div>
                       <span className="tcdn-list-name" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                         {image.isTrashed && <span style={{ fontSize: '10px', background: '#fee2e2', color: '#ef4444', padding: '1px 4px', borderRadius: '4px', fontWeight: 700, flexShrink: 0 }}>TRASH</span>}
                         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{image.originalName}</span>
@@ -2786,7 +2841,7 @@ const DashboardView = () => {
                         <tr key={image._id + '_' + idx} className="tcdn-table-row" onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setContextMenu({ x: e.clientX, y: e.clientY, type: "asset", target: image }) }}>
                           <td>
                             <div className="tcdn-table-name-cell">
-                              {image.type==='video'?<MovieIcon sx={{ fontSize: 14, color: '#5c9eff' }} />:(image.type==='document' || image.type==='audio' || image.type==='binary' || image.type==='code')?<FileIcon size={16} extension={image.originalName?.split('.').pop()} mimeType={image.mimeType} />:<div className="tcdn-table-thumb"><img src={getInlineAssetUrl(image.cdnUrl, image.updatedAt)} alt=""/></div>}
+                              {image.type==='video'?<MovieIcon sx={{ fontSize: 14, color: '#5c9eff' }} />:(image.type==='document' || image.type==='audio' || image.type==='binary' || image.type==='code')?<FileIcon size={16} extension={image.originalName?.split('.').pop()} mimeType={image.mimeType} />:<div className="tcdn-table-thumb"><img src={getInlineAssetUrl(image.cdnUrl, image.updatedAt, { thumb: true })} alt="" loading="lazy"/></div>}
                               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                                 {image.isTrashed && <span style={{ fontSize: '10px', background: '#fee2e2', color: '#ef4444', padding: '1px 4px', borderRadius: '4px', fontWeight: 700, flexShrink: 0 }}>TRASH</span>}
                                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{image.originalName}</span>
@@ -3082,127 +3137,24 @@ const DashboardView = () => {
         )}
 
         {modal.replaceImage && modal.targetItem && (
-          <div className="tcdn-modal-overlay" onClick={closeModals}>
-            <div className="tcdn-modal" style={{width:'480px',maxWidth:'94vw'}} onClick={e=>e.stopPropagation()}>
-              <div className="tcdn-modal-head" style={{justifyContent:'space-between'}}>
-                <div style={{display:'flex',alignItems:'center',gap:'8px'}}>
-                  <AutorenewIcon sx={{ fontSize: 18, color: '#2563eb' }} /> Replace File
-                </div>
-                <button type="button" className="tcdn-icon-btn" onClick={closeModals} aria-label="Close replace file modal"><CloseIcon sx={{ fontSize: 16 }} /></button>
-              </div>
-              <div className="tcdn-modal-body" style={{gap:'14px'}}>
-                <div style={{background:'#f0f6ff',border:'1px solid #bfdbfe',borderRadius:'10px',padding:'12px',display:'grid',gap:'6px'}}>
-                  <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:'8px'}}>
-                    <span style={{fontSize:'11px',fontWeight:700,color:'#1d4ed8',textTransform:'uppercase',letterSpacing:'0.4px'}}>Constant CDN URL</span>
-                    <button type="button" className="tcdn-modal-btn ghost" style={{padding:'3px 10px',fontSize:'11px'}} onClick={()=>copyUrl(modal.targetItem)}>
-                      <ContentCopyIcon sx={{ fontSize: 11 }} /> Copy URL
-                    </button>
-                  </div>
-                  <div style={{fontSize:'11.5px',fontFamily:'monospace',color:'#1e293b',wordBreak:'break-all'}}>
-                    {normalizeAssetUrl(modal.targetItem.cdnUrl)}
-                  </div>
-                  <div style={{fontSize:'11.5px',color:'#475569'}}>
-                    Current: <strong>{modal.targetItem.originalName}</strong> ({formatSize(modal.targetItem.size)}) — this URL will stay unchanged.
-                  </div>
-                </div>
-
-                <label
-                  onDragOver={(e) => { e.preventDefault(); e.stopPropagation() }}
-                  onDrop={(e) => {
-                    e.preventDefault()
-                    e.stopPropagation()
-                    const file = e.dataTransfer?.files?.[0]
-                    if (file && !modal.loading) setModal(p => ({ ...p, replaceFile: file, error: '' }))
-                  }}
-                  style={{
-                    border:'2px dashed #93c5fd',
-                    borderRadius:'12px',
-                    padding:'20px 16px',
-                    textAlign:'center',
-                    background: modal.replaceFile ? '#f0fdf4' : '#f8faff',
-                    borderColor: modal.replaceFile ? '#86efac' : '#93c5fd',
-                    cursor: modal.loading ? 'not-allowed' : 'pointer',
-                    display:'flex',
-                    flexDirection:'column',
-                    alignItems:'center',
-                    gap:'6px',
-                    transition:'all 0.15s'
-                  }}
-                >
-                  <input
-                    type="file"
-                    style={{display:'none'}}
-                    disabled={modal.loading}
-                    onChange={(e) => {
-                      const file = e.target.files?.[0] || null
-                      setModal(p => ({ ...p, replaceFile: file, error: '' }))
-                    }}
-                  />
-                  <UploadIcon sx={{ fontSize: 28, color: modal.replaceFile ? '#16a34a' : '#2563eb' }} />
-                  {modal.replaceFile ? (
-                    <>
-                      <span style={{fontSize:'13.5px',fontWeight:700,color:'#166534'}}>{modal.replaceFile.name}</span>
-                      <span style={{fontSize:'12px',color:'#475569'}}>
-                        {formatSize(modal.replaceFile.size)}
-                        {(() => {
-                          const delta = modal.replaceFile.size - (modal.targetItem.size || 0)
-                          if (delta === 0) return ' (same size)'
-                          return delta > 0 ? ` (+${formatSize(delta)})` : ` (-${formatSize(Math.abs(delta))})`
-                        })()}
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <span style={{fontSize:'13.5px',fontWeight:700,color:'#1e293b'}}>Click to select replacement file</span>
-                      <span style={{fontSize:'12px',color:'#64748b'}}>Max 100 MB · Any supported image, video, audio, document, code, or binary</span>
-                    </>
-                  )}
-                </label>
-
-                <div>
-                  <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:'6px'}}>
-                    <span style={{fontSize:'12px',fontWeight:700,color:'#334155'}}>Display file name</span>
-                    {modal.replaceFile && modal.replaceFile.name !== modal.imageName && (
-                      <button
-                        type="button"
-                        onClick={() => setModal(p => ({ ...p, imageName: p.replaceFile.name }))}
-                        style={{background:'none',border:'none',color:'#2563eb',fontSize:'11.5px',fontWeight:600,cursor:'pointer',padding:0}}
-                      >
-                        Use &ldquo;{modal.replaceFile.name}&rdquo;
-                      </button>
-                    )}
-                  </div>
-                  <input
-                    className="tcdn-modal-input"
-                    value={modal.imageName}
-                    onChange={e=>setModal(p=>({...p,imageName:e.target.value}))}
-                    placeholder="File name"
-                    disabled={modal.loading}
-                  />
-                </div>
-
-                {modal.loading && (
-                  <div style={{display:'grid',gap:'6px'}}>
-                    <div style={{display:'flex',justifyContent:'space-between',fontSize:'12px',color:'#2563eb',fontWeight:600}}>
-                      <span>Uploading replacement...</span>
-                      <span>{modal.replaceProgress}%</span>
-                    </div>
-                    <div className="tcdn-upload-track" style={{maxWidth:'100%',height:'6px'}}>
-                      <div className="tcdn-upload-fill" style={{width:`${modal.replaceProgress}%`}}/>
-                    </div>
-                  </div>
-                )}
-
-                {modal.error&&<p className="tcdn-modal-error"><ErrorIcon sx={{ fontSize: 13 }} /> {modal.error}</p>}
-              </div>
-              <div className="tcdn-modal-foot">
-                <button className="tcdn-modal-btn ghost" onClick={closeModals} disabled={modal.loading}>Cancel</button>
-                <button className="tcdn-modal-btn primary" onClick={submitReplaceImage} disabled={modal.loading || !modal.replaceFile}>
-                  {modal.loading&&<AutorenewIcon className="spin" sx={{ fontSize: 13 }} />} Update Asset
-                </button>
-              </div>
-            </div>
-          </div>
+          <ReplaceAssetModal
+            targetItem={modal.targetItem}
+            imageName={modal.imageName}
+            imageExt={modal.imageExt}
+            replaceFile={modal.replaceFile}
+            replaceProgress={modal.replaceProgress}
+            loading={modal.loading}
+            error={modal.error}
+            normalizeAssetUrl={normalizeAssetUrl}
+            formatSize={formatSize}
+            splitFileNameParts={splitFileNameParts}
+            onCopyUrl={copyUrl}
+            onSelectFile={handleSelectReplaceFile}
+            onChangeName={(name) => setModal(p => ({ ...p, imageName: name }))}
+            onSubmit={submitReplaceImage}
+            onVersionRestored={() => { explorerStore.fetchContents(); authStore.fetchMe(); closeModals(); }}
+            onClose={closeModals}
+          />
         )}
 
         {modal.moveImage && (
@@ -3228,52 +3180,23 @@ const DashboardView = () => {
         )}
 
         {showApiTokens && (
-          <div className="tcdn-modal-overlay" onClick={()=>setShowApiTokens(false)}>
-            <div className="tcdn-modal" style={{width:'760px',maxWidth:'94vw',maxHeight:'calc(100vh - 32px)',display:'flex',flexDirection:'column'}} onClick={e=>e.stopPropagation()}>
-              <div className="tcdn-modal-head"><VpnKeyIcon sx={{ fontSize: 16, color: '#5c9eff' }} /> API Tokens</div>
-              <div className="tcdn-modal-body" style={{overflowY:'auto',minHeight:0,display:'grid',gap:'14px'}}>
-                <div style={{display:'flex',gap:'8px'}}>
-                  <input value={apiTokenName} onChange={e=>setApiTokenName(e.target.value)} className="tcdn-modal-input" placeholder="Token name"/>
-                  <button className="tcdn-modal-btn primary" onClick={generateApiToken} disabled={apiTokenLoading}>{apiTokenLoading&&<AutorenewIcon sx={{ fontSize: 13 }} />} Generate</button>
-                </div>
-                {newApiToken&&<div style={{border:'1px solid #bbf7d0',background:'#f0fdf4',borderRadius:'8px',padding:'12px',display:'grid',gap:'10px'}}>
-                  <div style={{fontSize:'12px',fontWeight:700,color:'#16a34a'}}>Copy this token — it won't be shown again.</div>
-                  <div style={{display:'flex',gap:'8px'}}><input className="tcdn-modal-input" value={newApiToken} readOnly/><button className="tcdn-modal-btn ghost" onClick={()=>copyText(newApiToken,'Token copied')}><ContentCopyIcon sx={{ fontSize: 13 }} /> Copy</button></div>
-                </div>}
-                <div style={{display:'grid',gap:'10px'}}>
-                  <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:'10px'}}>
-                    <div><div style={{fontSize:'11px',fontWeight:700,color:'#334155',marginBottom:'5px'}}>Folder path</div><input className="tcdn-modal-input" value={currentCurlPath} readOnly/></div>
-                    <div><div style={{fontSize:'11px',fontWeight:700,color:'#334155',marginBottom:'5px'}}>File name</div><input className="tcdn-modal-input" value={apiCommandFileName} onChange={e=>setApiCommandFileName(e.target.value)} placeholder="file.png"/></div>
-                  </div>
-                  {[['Upload file',curlExamples.upload],['Replace file (keep URL)',curlExamples.replace],['List folder',curlExamples.list],['View file info',curlExamples.view],['Rename file',curlExamples.rename],['Delete file',curlExamples.delete]].map(([label,cmd])=>(
-                    <div key={label}>
-                      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:'6px'}}><span style={{fontSize:'12px',fontWeight:700,color:'#2563eb'}}>{label}</span><button className="tcdn-modal-btn ghost" style={{padding:'4px 10px'}} onClick={()=>copyText(cmd,`${label} copied`)}><ContentCopyIcon sx={{ fontSize: 12 }} /> Copy</button></div>
-                      <pre style={{margin:0,padding:'12px',borderRadius:'8px',background:'#f1f5f9',color:'#1e293b',overflowX:'auto',fontSize:'11px',lineHeight:1.5,border:'1px solid #e2e8f0',fontFamily:'monospace'}}>{cmd}</pre>
-                    </div>
-                  ))}
-                </div>
-                <div>
-                  <div style={{fontSize:'12px',fontWeight:700,color:'#334155',marginBottom:'8px'}}>Active tokens</div>
-                  {apiTokenError&&<p className="tcdn-modal-error"><ErrorIcon sx={{ fontSize: 13 }} /> {apiTokenError}</p>}
-                  {apiTokenLoading&&!apiTokens.length?(
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '10px' }}>
-                      <div className="tcdn-skeleton skeleton-list" style={{ height: '36px' }} />
-                      <div className="tcdn-skeleton skeleton-list" style={{ height: '36px' }} />
-                    </div>
-                  ):apiTokens.length===0?<span style={{fontSize:'12px',color:'#334155'}}>No API tokens yet.</span>:<div style={{display:'grid',gap:'6px'}}>
-                    {apiTokens.map(token=>(
-                      <div key={token._id} style={{display:'flex',alignItems:'center',gap:'10px',background:'#f8faff',borderRadius:'8px',padding:'10px 14px',border:'1px solid #e2e8f0'}}>
-                        <VpnKeyIcon sx={{ fontSize: 14, color: '#5c9eff' }} />
-                        <span style={{flex:1,fontSize:'13px',color:'#1e293b'}}>{token.name}<span style={{display:'block',fontSize:'11px',color:'#334155'}}>{token.tokenPrefix} · Created {formatDate(token.createdAt)}{token.lastUsedAt?` · Last used ${formatDate(token.lastUsedAt)}`:''}</span></span>
-                        <button className="tcdn-icon-btn danger" onClick={()=>revokeApiToken(token._id)}><DeleteIcon sx={{ fontSize: 13 }} /></button>
-                      </div>
-                    ))}
-                  </div>}
-                </div>
-              </div>
-              <div className="tcdn-modal-foot"><button className="tcdn-modal-btn primary" onClick={()=>setShowApiTokens(false)}>Done</button></div>
-            </div>
-          </div>
+          <ApiTokensModal
+            apiTokenName={apiTokenName}
+            setApiTokenName={setApiTokenName}
+            apiTokenLoading={apiTokenLoading}
+            generateApiToken={generateApiToken}
+            newApiToken={newApiToken}
+            copyText={copyText}
+            currentCurlPath={currentCurlPath}
+            apiCommandFileName={apiCommandFileName}
+            setApiCommandFileName={setApiCommandFileName}
+            curlExamples={curlExamples}
+            apiTokenError={apiTokenError}
+            apiTokens={apiTokens}
+            formatDate={formatDate}
+            revokeApiToken={revokeApiToken}
+            onClose={() => setShowApiTokens(false)}
+          />
         )}
 
         {modal.viewer?.isOpen && (

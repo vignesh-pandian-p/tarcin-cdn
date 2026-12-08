@@ -7,14 +7,18 @@ const Asset = require('../models/Asset');
 const Folder = require('../models/Folder');
 const User = require('../models/User');
 const Workspace = require('../models/Workspace');
-const { updateUserUsage } = require('../utils/quotaHelper');
-const gridfsStorage = require('../utils/gridfsStorage');
-const { deleteGridFSFile } = require('../utils/gridfsHelper');
+const { reserveUserQuota, releaseUserQuota } = require('../utils/quotaHelper');
+const { createPreUploadGuard } = require('../utils/uploadPrecheck');
+const { getCdnBaseUrl } = require('../utils/cdnHeaders');
+const policyStorage = require('../storage/MulterPolicyStorage');
+const { cleanupUploadedStorage } = require('../utils/assetReplace');
+const { indexAssetSearchTextAsync } = require('../utils/textIndexer');
 
 const router = express.Router();
+const preUploadGuard = createPreUploadGuard({ checkDuplicate: false });
 const roleHierarchy = { Owner: 4, Admin: 3, Member: 2, Viewer: 1 };
 
-const storage = gridfsStorage;
+const storage = policyStorage;
 
 const allowedMimeTypes = new Set([
     'image/jpeg',
@@ -123,7 +127,7 @@ function uploadMiddleware(req, res, next) {
 
 async function removeUploadedFile(req) {
     if (!req.file) return;
-    await deleteGridFSFile(req.file.filename);
+    await cleanupUploadedStorage(req.file);
 }
 
 function detectAssetType(mimeType, originalname) {
@@ -212,7 +216,8 @@ async function resolveFolderPath({ segments, userId, workspaceId }) {
     return folder;
 }
 
-router.post(/^\/(.*)$/, authMiddleware, uploadMiddleware, async (req, res) => {
+router.post(/^\/(.*)$/, authMiddleware, preUploadGuard, uploadMiddleware, async (req, res) => {
+    let reservedQuota = 0;
     try {
         if (!req.file) return res.status(400).json({ message: 'No file provided' });
 
@@ -231,27 +236,29 @@ router.post(/^\/(.*)$/, authMiddleware, uploadMiddleware, async (req, res) => {
             return res.status(400).json({ message: 'Document size exceeds 100MB limit' });
         }
 
-        const user = await User.findOne({ userId: req.user.userId });
-        if (user && user.usedBytes + req.file.size > user.quotaBytes) {
-            removeUploadedFile(req);
-            return res.status(400).json({ message: 'Storage limit exceeded' });
-        }
-        
-        // Prevent duplicate file names
-        const existingAsset = await Asset.findOne({
-            userId: req.user.userId,
+        // Prevent duplicate file names before reserving quota
+        const duplicateFilter = {
             originalName: req.file.originalname,
             folderId: folder._id,
             workspaceId: workspaceId || null,
             isTrashed: { $ne: true }
-        });
+        };
+        if (!workspaceId) duplicateFilter.userId = req.user.userId;
+        const existingAsset = await Asset.findOne(duplicateFilter);
         
         if (existingAsset) {
             removeUploadedFile(req);
             return res.status(400).json({ message: 'File name already exists' });
         }
 
-        const cdnUrl = `${process.env.CDN_BASE_URL}/${req.user.userId}/${req.file.filename}`;
+        const quotaRes = await reserveUserQuota(req.user.userId, req.file.size);
+        if (!quotaRes.ok && quotaRes.exceeded) {
+            removeUploadedFile(req);
+            return res.status(400).json({ message: 'Storage limit exceeded' });
+        }
+        reservedQuota = quotaRes.reserved || 0;
+
+        const cdnUrl = `${getCdnBaseUrl()}/${req.user.userId}/${req.file.filename}`;
         const asset = new Asset({
             userId: req.user.userId,
             filename: req.file.filename,
@@ -260,12 +267,14 @@ router.post(/^\/(.*)$/, authMiddleware, uploadMiddleware, async (req, res) => {
             size: req.file.size,
             type,
             cdnUrl,
+            storageProvider: req.file.storageProvider || 'gridfs',
+            storageKey: req.file.storageKey || req.file.filename,
+            storageMeta: req.file.providerMeta || {},
+            checksum: req.file.checksum || null,
             folderId: folder._id,
             workspaceId: workspaceId || null,
         });
         await asset.save();
-
-        await updateUserUsage(req.user.userId, req.file.size, 'add');
 
         res.status(201).json({
             message: 'Asset uploaded successfully',
@@ -275,8 +284,12 @@ router.post(/^\/(.*)$/, authMiddleware, uploadMiddleware, async (req, res) => {
 
         const io = req.app.get('io');
         const room = asset.workspaceId ? asset.workspaceId.toString() : asset.userId.toString();
+        indexAssetSearchTextAsync(asset);
         io.to(room).emit('ASSET_CREATED', asset);
     } catch (err) {
+        if (reservedQuota > 0) {
+            await releaseUserQuota(req.user.userId, reservedQuota).catch(() => {});
+        }
         removeUploadedFile(req);
         console.error('Path upload error:', err);
         res.status(err.status || 500).json({ message: err.message || 'Upload failed' });

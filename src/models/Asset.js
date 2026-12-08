@@ -31,6 +31,31 @@ const assetSchema = new mongoose.Schema({
         type: String,
         required: true,
     },
+    storageProvider: {
+        type: String,
+        enum: ['gridfs', 's3', 'gdrive'],
+        default: 'gridfs',
+    },
+    storageKey: {
+        type: String,
+        default: null,
+    },
+    storageMeta: {
+        type: mongoose.Schema.Types.Mixed,
+        default: {},
+    },
+    checksum: {
+        type: String,
+        default: null,
+    },
+    thumbnailKey: {
+        type: String,
+        default: null,
+    },
+    searchText: {
+        type: String,
+        default: null,
+    },
     folderId: {
         type: mongoose.Schema.Types.ObjectId,
         ref: 'Folder',
@@ -62,5 +87,7 @@ const assetSchema = new mongoose.Schema({
 assetSchema.index({ userId: 1, folderId: 1, isTrashed: 1, createdAt: -1 });
 assetSchema.index({ workspaceId: 1, folderId: 1, isTrashed: 1, createdAt: -1 });
 assetSchema.index({ userId: 1, lastAccessedAt: -1 });
+assetSchema.index({ storageProvider: 1, storageKey: 1 });
+assetSchema.index({ isTrashed: 1, trashedAt: 1 });
 
 module.exports = mongoose.models.Asset || mongoose.model('Asset', assetSchema);

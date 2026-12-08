@@ -5,37 +5,38 @@ const Folder = require('../models/Folder');
 const { updateUserUsage } = require('../utils/quotaHelper');
 const workspaceAuth = require('../middleware/workspaceAuth');
 const Workspace = require('../models/Workspace');
-const { deleteGridFSFile } = require('../utils/gridfsHelper');
+const { resolveAssetProvider, getStorageConfig, gdriveProvider } = require('../storage');
 const { invalidateSet } = require('../utils/redisCache');
+const { dispatchWebhookEvent } = require('../utils/webhookDispatcher');
 
 const roleHierarchy = { 'Owner': 4, 'Admin': 3, 'Member': 2, 'Viewer': 1 };
 
 const router = express.Router();
 
-async function hardDeleteFolderCascade(folderId, userFilterId) {
+async function hardDeleteFolderCascade(folderId, userFilterId, quotaByUser = {}) {
     let totalSize = 0;
-    
-    // Find ALL child folders
+
     const filter = { parentId: folderId };
     if (userFilterId) filter.userId = userFilterId;
-    
-    const childFolders = await Folder.find(filter);
+
+    const childFolders = await Folder.find(filter, { _id: 1 }).lean();
     for (const child of childFolders) {
-        totalSize += await hardDeleteFolderCascade(child._id, userFilterId);
+        totalSize += await hardDeleteFolderCascade(child._id, userFilterId, quotaByUser);
     }
-    
-    // Find ALL assets
+
     const assetFilter = { folderId };
     if (userFilterId) assetFilter.userId = userFilterId;
-    
-    const assets = await Asset.find(assetFilter);
+
+    const assets = await Asset.find(assetFilter, { filename: 1, size: 1, userId: 1, storageProvider: 1, storageKey: 1 }).lean();
+    await Promise.all(assets.map(async (a) => {
+        const { provider, storageConfig } = await resolveAssetProvider(a);
+        return provider.deleteObject(a, storageConfig);
+    }));
     for (const asset of assets) {
-        await deleteGridFSFile(asset.filename);
-        totalSize += asset.size || 0;
-        
-        // Accurate quota decrement for each asset's specific uploader
-        if (asset.size > 0) {
-           await updateUserUsage(asset.userId, asset.size, 'subtract');
+        const sz = asset.size || 0;
+        totalSize += sz;
+        if (sz > 0 && asset.userId) {
+            quotaByUser[asset.userId] = (quotaByUser[asset.userId] || 0) + sz;
         }
     }
     await Asset.deleteMany(assetFilter);
@@ -43,21 +44,17 @@ async function hardDeleteFolderCascade(folderId, userFilterId) {
     return totalSize;
 }
 
-// Helper: Recursively restore all subfolders and their assets
+// Helper: Recursively restore all subfolders and their assets in bulk per level
 async function restoreFolderCascade(folderId) {
-    const childFolders = await Folder.find({ parentId: folderId });
-    for (const child of childFolders) {
-        child.isTrashed = false;
-        child.trashedAt = null;
-        await child.save();
-        await restoreFolderCascade(child._id);
+    const childFolders = await Folder.find({ parentId: folderId }, { _id: 1 }).lean();
+    if (childFolders.length > 0) {
+        const childIds = childFolders.map(c => c._id);
+        await Folder.updateMany({ _id: { $in: childIds } }, { $set: { isTrashed: false, trashedAt: null } });
+        for (const child of childFolders) {
+            await restoreFolderCascade(child._id);
+        }
     }
-    const assets = await Asset.find({ folderId });
-    for (const asset of assets) {
-        asset.isTrashed = false;
-        asset.trashedAt = null;
-        await asset.save();
-    }
+    await Asset.updateMany({ folderId }, { $set: { isTrashed: false, trashedAt: null } });
 }
 
 // GET /api/trash — List all trashed items for user
@@ -161,6 +158,9 @@ router.post('/restore', authMiddleware, async (req, res) => {
         
         if (type === 'folder') {
             await restoreFolderCascade(target._id);
+            if (target.driveFolderId) {
+                getStorageConfig().then(cfg => gdriveProvider.restoreFolder(target, cfg)).catch(() => {});
+            }
         }
         
         // Invalidate cache and trigger UI update
@@ -204,19 +204,23 @@ router.delete('/permanent/:type/:id', authMiddleware, async (req, res) => {
         }
 
         if (type === 'folder') {
-            // Need to cascade delete and potentially free space for DIFFERENT uploaders in the shared workspace!
-            // Wait, hardDeleteFolderCascade just returns totalSize, but it might belong to different users... 
-            // In a shared workspace, files from different users can be in the same folder.
-            // Oh, hardDeleteFolderCascade takes userId filter! We need to adjust it to support workspace correctly if we're not filtering by userId.
-            // For now, to be completely safe, we'll run the cascade, the cascade uses target.userId? Wait, the existing `hardDeleteFolderCascade` filters by `userId` strictly.
-            // Let's modify hardDeleteFolderCascade logic explicitly inside the function or just use a general query.
-            sizeFreed = await hardDeleteFolderCascade(target._id, null); // passing null to bypass userId filter
-            uploaderUserId = target.userId; // actually quota refund might be complex for mixed workspaces. 
+            const quotaByUser = {};
+            sizeFreed = await hardDeleteFolderCascade(target._id, null, quotaByUser);
+            await Promise.all(
+                Object.entries(quotaByUser).map(([uid, bytes]) => updateUserUsage(uid, bytes, 'subtract'))
+            );
         } else {
-            await deleteGridFSFile(target.filename);
+            const { provider, storageConfig } = await resolveAssetProvider(target);
+            await provider.deleteObject(target, storageConfig);
             sizeFreed = target.size || 0;
             uploaderUserId = target.userId;
             await Asset.deleteOne({ _id: id });
+            dispatchWebhookEvent({
+                event: 'asset.deleted',
+                userId: target.userId,
+                workspaceId: target.workspaceId || null,
+                data: { assetId: target._id, originalName: target.originalName, cdnUrl: target.cdnUrl },
+            });
         }
 
         if (sizeFreed > 0 && type !== 'folder') { 
@@ -243,13 +247,20 @@ router.delete('/empty', authMiddleware, workspaceAuth('Admin'), async (req, res)
             filter.workspaceId = null;
         }
         
-        const assets = await Asset.find(filter);
+        const assets = await Asset.find(filter, { filename: 1, size: 1, userId: 1, storageProvider: 1, storageKey: 1 }).lean();
+        const quotaByUser = {};
+        await Promise.all(assets.map(async (a) => {
+            const { provider, storageConfig } = await resolveAssetProvider(a);
+            return provider.deleteObject(a, storageConfig);
+        }));
         for (const asset of assets) {
-            await deleteGridFSFile(asset.filename);
-            if (asset.size > 0) {
-                await updateUserUsage(asset.userId, asset.size, 'subtract');
+            if (asset.size > 0 && asset.userId) {
+                quotaByUser[asset.userId] = (quotaByUser[asset.userId] || 0) + asset.size;
             }
         }
+        await Promise.all(
+            Object.entries(quotaByUser).map(([uid, bytes]) => updateUserUsage(uid, bytes, 'subtract'))
+        );
         await Asset.deleteMany(filter);
         await Folder.deleteMany(filter);
 

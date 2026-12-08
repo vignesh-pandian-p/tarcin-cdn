@@ -1,14 +1,13 @@
 const express = require('express');
 const path = require('path');
 const AdmZip = require('adm-zip');
-const libre = require('libreoffice-convert');
-const { promisify } = require('util');
 const mongoose = require('mongoose');
-const libreConvert = promisify(libre.convert);
+const { convertOfficeToPdf } = require('../utils/convertWorker');
 const Asset = require('../models/Asset');
 const { escapeHtml, spreadsheetFileToHtmlSections } = require('../utils/spreadsheetHtml');
 const { getCachedBinary, setCachedBinary } = require('../utils/redisCache');
 const { trackAssetViewAfterSuccessfulResponse } = require('../utils/analyticsTracker');
+const { resolveAssetProvider } = require('../storage');
 
 // ── Ensure LibreOffice's program dir is in PATH so libreoffice-convert finds soffice ──
 const libreOfficeBin = process.env.LIBREOFFICE_PATH
@@ -70,20 +69,22 @@ router.get('/:assetId', optionalAuth, async (req, res) => {
 
         // NOTE: Analytics is attached to successful conversion responses only.
 
-        const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'assets' });
-        const files = await bucket.find({ filename: asset.filename }).toArray();
-        if (files.length === 0) {
-            return res.status(404).json({ message: 'File not found in GridFS' });
+        const { provider, storageConfig } = await resolveAssetProvider(asset);
+        const objInfo = await provider.getObjectInfo(asset, storageConfig);
+        if (!objInfo) {
+            return res.status(404).json({ message: 'File not found in storage' });
         }
 
-        // Helper to read GridFS stream into a buffer
-        const getBuffer = () => new Promise((resolve, reject) => {
-            const chunks = [];
-            const stream = bucket.openDownloadStreamByName(asset.filename);
-            stream.on('data', chunk => chunks.push(chunk));
-            stream.on('error', err => reject(err));
-            stream.on('end', () => resolve(Buffer.concat(chunks)));
-        });
+        // Helper to read provider stream into a buffer
+        const getBuffer = async () => {
+            const stream = await provider.getReadStream(asset, null, storageConfig);
+            return new Promise((resolve, reject) => {
+                const chunks = [];
+                stream.on('data', chunk => chunks.push(chunk));
+                stream.on('error', err => reject(err));
+                stream.on('end', () => resolve(Buffer.concat(chunks)));
+            });
+        };
 
 
 
@@ -103,7 +104,7 @@ router.get('/:assetId', optionalAuth, async (req, res) => {
                     res.set('X-Cache-Asset', 'HIT');
                 } else {
                     const inputBuf = await getBuffer();
-                    pdfBuf = await libreConvert(inputBuf, '.pdf', undefined);
+                    pdfBuf = await convertOfficeToPdf(inputBuf, { dedupeKey: cacheKey });
                     setCachedBinary(cacheKey, pdfBuf, 2592000);
                 }
 

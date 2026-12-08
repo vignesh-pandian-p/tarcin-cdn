@@ -10,7 +10,7 @@ import LoginIcon from '@mui/icons-material/Login';
 import MailIcon from '@mui/icons-material/Mail';
 import LockIcon from '@mui/icons-material/Lock';
 
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation' 
 import { useAuthStore } from '../../stores/useAuthStore' 
 import toast from 'react-hot-toast'
@@ -20,7 +20,17 @@ import './login.css'
 
 export default function LoginPage() { 
   const router = useRouter() 
-  const { setAuth, setPendingAuth } = useAuthStore()
+  const { setAuth, setPendingAuth, initializeAuth, isLoggedIn, isInitializing } = useAuthStore()
+
+  useEffect(() => {
+    initializeAuth()
+  }, [initializeAuth])
+
+  useEffect(() => {
+    if (!isInitializing && isLoggedIn) {
+      router.replace('/dashboard')
+    }
+  }, [isInitializing, isLoggedIn, router])
   
   const [form, setForm] = useState({ email: '', password: '' })
   const [error, setError] = useState('')
@@ -55,7 +65,7 @@ export default function LoginPage() {
 
       setAuth(data.token, data.user)
       toast.success("Login successful")
-      router.push('/dashboard') 
+      router.replace('/dashboard') 
     } catch (err) {
       const msg = err.response?.data?.message || 'Login failed. Please try again.'
       setError(msg)

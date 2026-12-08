@@ -8,7 +8,9 @@ const redisUrl = process.env.REDIS_URL || 'redis://127.0.0.1:6379';
 let redisClient = null;
 let isRedisConnected = false;
 
-try {
+if (process.env.REDIS_DISABLED === 'true') {
+    // Skip Redis background sockets in offline unit/integration tests
+} else try {
     redisClient = new Redis(redisUrl, {
         maxRetriesPerRequest: 1, // Don't retry heavily
         connectTimeout: 2000,
@@ -171,9 +173,20 @@ async function setCachedBinary(key, buffer, ttlSeconds = 2592000) {
     }
 }
 
+async function pingRedis() {
+    if (!isRedisConnected || !redisClient) return false;
+    try {
+        const pong = await redisClient.ping();
+        return pong === 'PONG';
+    } catch {
+        return false;
+    }
+}
+
 module.exports = {
     redisClient,
     isRedisConnected: () => isRedisConnected,
+    pingRedis,
     getCached,
     setCached,
     invalidateCached,

@@ -7,12 +7,21 @@ const express = require('express');
 const next = require('next');
 const mongoose = require('mongoose');
 const cors = require('cors');
+const compression = require('compression');
+const sharp = require('sharp');
+
+const MAX_REDIS_BINARY_BYTES = 5 * 1024 * 1024;
+const MAX_THUMBNAIL_SOURCE_BYTES = 25 * 1024 * 1024;
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
 const { Server } = require('socket.io');
 const { escapeHtml } = require('./src/utils/spreadsheetHtml');
-const { getCachedBinary, setCachedBinary, getCached, setCached } = require('./src/utils/redisCache');
+const { getCachedBinary, setCachedBinary, getCached, setCached, pingRedis } = require('./src/utils/redisCache');
+const { buildScopedEtag, applyCdnHeaders } = require('./src/utils/cdnHeaders');
+const { resolveAssetProvider } = require('./src/storage');
+const { parseImageTransform, transformImageBuffer } = require('./src/utils/imageTransform');
+const { extractVideoPosterWebp } = require('./src/utils/videoThumbnail');
 const { trackAssetViewAfterSuccessfulResponse } = require('./src/utils/analyticsTracker');
 
 // 3. Import your existing route handlers
@@ -20,12 +29,16 @@ const authRoutes = require('./src/routes/auth');
 const imageRoutes = require('./src/routes/images');
 const folderRoutes = require('./src/routes/folders');
 const adminRoutes = require('./src/routes/admin');
+const { gdriveOAuthCallback } = require('./src/routes/adminStorage');
 const trashRoutes = require('./src/routes/trash');
 const workspaceRoutes = require('./src/routes/workspaces');
 const notificationRoutes = require('./src/routes/notifications');
 const convertRoutes = require('./src/routes/convert');
 const pathUploadRoutes = require('./src/routes/pathUpload');
 const pathOperationRoutes = require('./src/routes/pathOperations');
+const chunkUploadRoutes = require('./src/routes/chunkUploads');
+const webhookRoutes = require('./src/routes/webhooks');
+const { startTrashPurgeScheduler } = require('./src/jobs/trashPurgeJob');
 const auth = require('./src/middleware/auth');
 const PORT = process.env.PORT || 3000;
 
@@ -54,6 +67,13 @@ nextApp.prepare().then(async () => {
 
     // 2. Middleware
     app.set('trust proxy', 1);
+    app.use(compression({
+        filter: (req, res) => {
+            if (req.path.startsWith('/api/download/')) return false;
+            if (req.path.startsWith('/cdn/') && !(req.headers.accept || '').includes('text/html')) return false;
+            return compression.filter(req, res);
+        }
+    }));
     app.use(cors({
         origin: CLIENT_ORIGINS,
         credentials: true,
@@ -325,10 +345,9 @@ nextApp.prepare().then(async () => {
             }
             if (!asset) return res.status(404).send('<h2>File not found</h2>');
 
-            // Check file exists in GridFS
-            const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'assets' });
-            const files = await bucket.find({ filename }).toArray();
-            if (files.length === 0) return res.status(404).send('<h2>File not found</h2>');
+            const { provider, storageConfig } = await resolveAssetProvider(asset);
+            const objInfo = await provider.getObjectInfo(asset, storageConfig);
+            if (!objInfo) return res.status(404).send('<h2>File not found</h2>');
 
             const rawUrl      = `${req.protocol}://${req.get('host')}/cdn/${userId}/${filename}`;
             const downloadUrl = `${req.protocol}://${req.get('host')}/api/download/${userId}/${filename}`;
@@ -339,7 +358,7 @@ nextApp.prepare().then(async () => {
             if (isCode) {
                 try {
                     const chunks = [];
-                    const stream = bucket.openDownloadStreamByName(filename);
+                    const stream = await provider.getReadStream(asset, null, storageConfig);
                     await new Promise((resolve, reject) => {
                         stream.on('data', d => chunks.push(d));
                         stream.on('end', resolve);
@@ -364,13 +383,66 @@ nextApp.prepare().then(async () => {
         }
     });
 
-    // Helper: stream a file from GridFS directly to response
+    function parseHttpRange(rangeHeader, totalLength) {
+        if (!rangeHeader || !totalLength) return null;
+        const match = /^bytes=(\d*)-(\d*)$/.exec(String(rangeHeader).trim());
+        if (!match) return 'invalid';
+
+        let start = match[1] === '' ? null : parseInt(match[1], 10);
+        let end = match[2] === '' ? null : parseInt(match[2], 10);
+
+        if (start === null && end === null) return 'invalid';
+        if (start === null) {
+            const suffixLen = end;
+            if (!Number.isFinite(suffixLen) || suffixLen <= 0) return 'invalid';
+            start = Math.max(0, totalLength - suffixLen);
+            end = totalLength - 1;
+        } else {
+            if (!Number.isFinite(start) || start < 0 || start >= totalLength) return 'invalid';
+            if (end === null || !Number.isFinite(end) || end >= totalLength) {
+                end = totalLength - 1;
+            }
+            if (end < start) return 'invalid';
+        }
+        return { start, end };
+    }
+
+    function sendBufferWithRange(req, res, buffer, cacheHeader, options, userId, filename) {
+        const rangeSpec = parseHttpRange(req.headers.range, buffer.length);
+        if (rangeSpec === 'invalid') {
+            res.setHeader('Content-Range', `bytes */${buffer.length}`);
+            return res.status(416).end();
+        }
+        if (rangeSpec) {
+            const slice = buffer.subarray(rangeSpec.start, rangeSpec.end + 1);
+            res.setHeader('Content-Range', `bytes ${rangeSpec.start}-${rangeSpec.end}/${buffer.length}`);
+            res.setHeader('Content-Length', slice.length);
+            res.setHeader('X-Cache-Asset', cacheHeader);
+            if (options.trackView) trackAssetViewAfterSuccessfulResponse(res, {
+                app: req.app,
+                userId,
+                filename,
+                eventId: options.eventId,
+            });
+            return res.status(206).end(slice);
+        }
+        res.setHeader('Content-Length', buffer.length);
+        res.setHeader('X-Cache-Asset', cacheHeader);
+        if (options.trackView) trackAssetViewAfterSuccessfulResponse(res, {
+            app: req.app,
+            userId,
+            filename,
+            eventId: options.eventId,
+        });
+        return res.end(buffer);
+    }
+
+    // Helper: stream a file from GridFS directly to response (with HTTP Range + optional WebP thumbnail)
     async function streamFromGridFS(req, res, filename, mimeType, userId, options = {}) {
         const mongoose = require('mongoose');
         const ext = path.extname(filename).toLowerCase();
-        
+
         let contentType = mimeType;
-        
         let asset = null;
         if (userId) {
             try {
@@ -386,78 +458,183 @@ nextApp.prepare().then(async () => {
                 }
             } catch (err) {}
         }
-        
+
         if (!contentType) {
             if (ext === '.csv') contentType = 'text/plain; charset=utf-8';
-            else if (['.glb','.gltf'].includes(ext)) contentType = 'model/gltf-binary';
+            else if (['.glb', '.gltf'].includes(ext)) contentType = 'model/gltf-binary';
             else if (ext === '.pdf') contentType = 'application/pdf';
             else if (ext === '.png') contentType = 'image/png';
-            else if (['.jpg','.jpeg'].includes(ext)) contentType = 'image/jpeg';
+            else if (['.jpg', '.jpeg'].includes(ext)) contentType = 'image/jpeg';
             else if (ext === '.mp4') contentType = 'video/mp4';
             else contentType = 'application/octet-stream';
         }
-        
-        res.setHeader('Content-Type', contentType);
-        res.setHeader('Content-Disposition', 'inline');
-        res.setHeader('Cache-Control', 'public, no-cache');
-        res.setHeader('X-Content-Type-Options', 'nosniff');
-        res.setHeader('Access-Control-Allow-Origin', '*');
+
+        const transformOpts = userId ? parseImageTransform(req, contentType) : null;
+        const isVideoPosterEligible = Boolean(
+            options.thumb &&
+            userId &&
+            contentType.startsWith('video/')
+        );
+        const variant = transformOpts ? transformOpts.variant : (isVideoPosterEligible ? 'thumb' : '');
+
+        applyCdnHeaders(res, {
+            contentType,
+            filename,
+            isTransformed: Boolean(transformOpts || isVideoPosterEligible),
+        });
+        if (transformOpts?.varyAccept) {
+            res.setHeader('Vary', 'Accept');
+        }
 
         if (asset) {
-            const assetVersion = asset.updatedAt ? new Date(asset.updatedAt).getTime() : '';
-            const etag = assetVersion ? `"${asset._id.toString()}-${assetVersion}"` : `"${asset._id.toString()}"`;
-            res.setHeader('ETag', etag);
+            const etag = buildScopedEtag({ asset, variant });
+            if (etag) {
+                res.setHeader('ETag', etag);
 
-            if (req.headers['if-none-match'] === etag) {
-                res.setHeader('X-Cache-Asset', 'HIT-304');
-                if (options.trackView) trackAssetViewAfterSuccessfulResponse(res, {
-                    app: req.app,
-                    userId,
-                    filename,
-                    eventId: options.eventId,
-                });
-                return res.status(304).end();
+                if (req.headers['if-none-match'] === etag) {
+                    res.setHeader('X-Cache-Asset', 'HIT-304');
+                    if (options.trackView) trackAssetViewAfterSuccessfulResponse(res, {
+                        app: req.app,
+                        userId,
+                        filename,
+                        eventId: options.eventId,
+                    });
+                    return res.status(304).end();
+                }
             }
         }
 
-        let cacheKeyData = null;
-        if (userId) {
-            cacheKeyData = `cache:asset_data:${userId}:${filename}`;
-            const cachedBinary = await getCachedBinary(cacheKeyData);
-            if (cachedBinary) {
-                res.setHeader('Content-Length', cachedBinary.length);
-                res.setHeader('X-Cache-Asset', 'HIT');
-                if (options.trackView) trackAssetViewAfterSuccessfulResponse(res, {
-                    app: req.app,
-                    userId,
-                    filename,
-                    eventId: options.eventId,
-                });
-                return res.end(cachedBinary);
+        const assetVer = asset?.updatedAt ? new Date(asset.updatedAt).getTime() : '0';
+        const txCacheKey = transformOpts
+            ? (transformOpts.isThumb
+                ? `cache:asset_thumb:${userId}:${filename}`
+                : `cache:asset_tx:${userId}:${filename}:${assetVer}:${transformOpts.variant}`)
+            : (isVideoPosterEligible ? `cache:asset_thumb:${userId}:${filename}` : null);
+
+        if (txCacheKey) {
+            const cachedVariant = await getCachedBinary(txCacheKey);
+            if (cachedVariant) {
+                const variantType = transformOpts
+                    ? (transformOpts.format === 'jpeg' ? 'image/jpeg' : `image/${transformOpts.format || 'webp'}`)
+                    : 'image/webp';
+                res.setHeader('Content-Type', variantType);
+                res.setHeader('Content-Length', cachedVariant.length);
+                res.setHeader('X-Cache-Asset', transformOpts?.isThumb || isVideoPosterEligible ? 'THUMB-HIT' : 'TX-HIT');
+                return res.end(cachedVariant);
             }
         }
 
-        const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'assets' });
-        const files = await bucket.find({ filename }).toArray();
-        if (files.length === 0) return res.status(404).json({ message: 'File not found' });
-        const file = files[0];
-        
+        const cacheKeyData = userId ? `cache:asset_data:${userId}:${filename}` : null;
+        const cachedBinary = cacheKeyData ? await getCachedBinary(cacheKeyData) : null;
+
+        if (transformOpts && cachedBinary) {
+            try {
+                const { buffer: outBuf, contentType: outType } = await transformImageBuffer(cachedBinary, transformOpts);
+                if (txCacheKey) setCachedBinary(txCacheKey, outBuf, 2592000);
+                res.setHeader('Content-Type', outType);
+                res.setHeader('Content-Length', outBuf.length);
+                res.setHeader('X-Cache-Asset', transformOpts.isThumb ? 'THUMB-MISS' : 'TX-MISS');
+                return res.end(outBuf);
+            } catch {}
+        }
+
+        if (cachedBinary && !isVideoPosterEligible) {
+            return sendBufferWithRange(req, res, cachedBinary, 'HIT', options, userId, filename);
+        }
+
+        const assetRef = asset || { storageProvider: 'gridfs', filename, storageKey: filename, userId };
+        const { provider, storageConfig } = await resolveAssetProvider(assetRef);
+        const objInfo = await provider.getObjectInfo(assetRef, storageConfig);
+        if (!objInfo) return res.status(404).json({ message: 'File not found' });
+        const file = { _id: objInfo.id, length: objInfo.size };
+
         if (!asset) {
-            const etag = `"${file._id.toString()}"`;
-            res.setHeader('ETag', etag);
+            const etag = buildScopedEtag({ fileId: file._id, variant });
+            if (etag) {
+                res.setHeader('ETag', etag);
 
-            if (req.headers['if-none-match'] === etag) {
-                res.setHeader('X-Cache-Asset', 'HIT-304');
-                if (options.trackView) trackAssetViewAfterSuccessfulResponse(res, {
-                    app: req.app,
-                    userId,
-                    filename,
-                    eventId: options.eventId,
-                });
-                return res.status(304).end();
+                if (req.headers['if-none-match'] === etag) {
+                    res.setHeader('X-Cache-Asset', 'HIT-304');
+                    if (options.trackView) trackAssetViewAfterSuccessfulResponse(res, {
+                        app: req.app,
+                        userId,
+                        filename,
+                        eventId: options.eventId,
+                    });
+                    return res.status(304).end();
+                }
             }
         }
-        
+
+        if ((transformOpts || isVideoPosterEligible) && file.length <= MAX_THUMBNAIL_SOURCE_BYTES) {
+            try {
+                let sourceBuffer = cachedBinary;
+                if (!sourceBuffer) {
+                    const chunks = [];
+                    const sourceStream = await provider.getReadStream(assetRef, null, storageConfig);
+                    sourceBuffer = await new Promise((resolve, reject) => {
+                        sourceStream.on('data', (chunk) => chunks.push(chunk));
+                        sourceStream.on('end', () => resolve(Buffer.concat(chunks)));
+                        sourceStream.on('error', reject);
+                    });
+                    if (cacheKeyData && sourceBuffer.length <= MAX_REDIS_BINARY_BYTES) {
+                        setCachedBinary(cacheKeyData, sourceBuffer, 2592000);
+                    }
+                }
+
+                if (transformOpts) {
+                    const { buffer: outBuf, contentType: outType } = await transformImageBuffer(sourceBuffer, transformOpts);
+                    if (txCacheKey) setCachedBinary(txCacheKey, outBuf, 2592000);
+                    res.setHeader('Content-Type', outType);
+                    res.setHeader('Content-Length', outBuf.length);
+                    res.setHeader('X-Cache-Asset', transformOpts.isThumb ? 'THUMB-MISS' : 'TX-MISS');
+                    return res.end(outBuf);
+                }
+
+                if (isVideoPosterEligible) {
+                    const posterBuf = await extractVideoPosterWebp(sourceBuffer, ext);
+                    if (posterBuf) {
+                        if (txCacheKey) setCachedBinary(txCacheKey, posterBuf, 2592000);
+                        res.setHeader('Content-Type', 'image/webp');
+                        res.setHeader('Content-Length', posterBuf.length);
+                        res.setHeader('X-Cache-Asset', 'THUMB-MISS');
+                        return res.end(posterBuf);
+                    }
+                }
+            } catch {
+                // Fall back to regular full stream if sharp/ffmpeg cannot decode this asset
+            }
+        }
+
+        if (cachedBinary) {
+            return sendBufferWithRange(req, res, cachedBinary, 'HIT', options, userId, filename);
+        }
+
+        const rangeSpec = parseHttpRange(req.headers.range, file.length);
+        if (rangeSpec === 'invalid') {
+            res.setHeader('Content-Range', `bytes */${file.length}`);
+            return res.status(416).end();
+        }
+
+        if (rangeSpec) {
+            const chunkLen = rangeSpec.end - rangeSpec.start + 1;
+            res.setHeader('Content-Range', `bytes ${rangeSpec.start}-${rangeSpec.end}/${file.length}`);
+            res.setHeader('Content-Length', chunkLen);
+            res.setHeader('X-Cache-Asset', 'MISS');
+            if (options.trackView) trackAssetViewAfterSuccessfulResponse(res, {
+                app: req.app,
+                userId,
+                filename,
+                eventId: options.eventId,
+            });
+            res.status(206);
+            const rangeStream = await provider.getReadStream(assetRef, {
+                start: rangeSpec.start,
+                end: rangeSpec.end,
+            }, storageConfig);
+            return rangeStream.pipe(res);
+        }
+
         res.setHeader('Content-Length', file.length);
         res.setHeader('X-Cache-Asset', 'MISS');
         if (options.trackView) trackAssetViewAfterSuccessfulResponse(res, {
@@ -466,9 +643,9 @@ nextApp.prepare().then(async () => {
             filename,
             eventId: options.eventId,
         });
-        
-        const stream = bucket.openDownloadStreamByName(filename);
-        if (cacheKeyData) {
+
+        const stream = await provider.getReadStream(assetRef, null, storageConfig);
+        if (cacheKeyData && file.length <= MAX_REDIS_BINARY_BYTES) {
             const chunks = [];
             stream.on('data', chunk => chunks.push(chunk));
             stream.on('end', () => {
@@ -492,13 +669,14 @@ nextApp.prepare().then(async () => {
         const referer = req.headers.referer || '';
         const isInternalPlatform = fetchSite === 'same-origin' || (!!host && referer.includes(host));
         const isFirstChunk = !range || range.startsWith('bytes=0-');
-        const isThumbnail = !!req.query.inline;
+        const isThumbnail = !!req.query.inline || !!req.query.thumb;
         const explicitView = req.query.view === '1';
         const isInternalRawWithoutView = !!req.query.raw && isInternalPlatform && !explicitView;
         const shouldTrackCdnView = req.method === 'GET' && !isThumbnail && !isInternalRawWithoutView && (!isInternalPlatform || explicitView) && isFirstChunk;
-        const cdnViewOptions = shouldTrackCdnView
-            ? { trackView: true, eventId: explicitView ? String(req.query.ve || '') : undefined }
-            : {};
+        const cdnViewOptions = {
+            ...(shouldTrackCdnView ? { trackView: true, eventId: explicitView ? String(req.query.ve || '') : undefined } : {}),
+            thumb: req.query.thumb === '1',
+        };
 
         // Raw stream request (?raw=true): stream bytes and track only if explicitly render-marked.
         if (req.query.raw) return streamFromGridFS(req, res, filename, null, userId, cdnViewOptions);
@@ -614,25 +792,27 @@ nextApp.prepare().then(async () => {
                 return res.send(cachedBinary);
             }
 
-            const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'assets' });
-            const files = await bucket.find({ filename }).toArray();
-            if (files.length === 0) return res.status(404).json({ message: 'File not found' });
-            const file = files[0];
-            res.setHeader('Content-Length', file.length);
+            const assetRef = asset || { storageProvider: 'gridfs', filename, storageKey: filename, userId };
+            const { provider, storageConfig } = await resolveAssetProvider(assetRef);
+            const objInfo = await provider.getObjectInfo(assetRef, storageConfig);
+            if (!objInfo) return res.status(404).json({ message: 'File not found' });
+            res.setHeader('Content-Length', objInfo.size);
             res.setHeader('X-Cache-Asset', 'MISS');
             trackAssetViewAfterSuccessfulResponse(res, {
                 app: req.app,
                 userId,
                 filename,
             });
-            
-            const stream = bucket.openDownloadStreamByName(filename);
-            const chunks = [];
-            stream.on('data', chunk => chunks.push(chunk));
-            stream.on('end', () => {
-                const fullBuffer = Buffer.concat(chunks);
-                setCachedBinary(cacheKeyData, fullBuffer, 2592000);
-            });
+
+            const stream = await provider.getReadStream(assetRef, null, storageConfig);
+            if (objInfo.size <= MAX_REDIS_BINARY_BYTES) {
+                const chunks = [];
+                stream.on('data', chunk => chunks.push(chunk));
+                stream.on('end', () => {
+                    const fullBuffer = Buffer.concat(chunks);
+                    setCachedBinary(cacheKeyData, fullBuffer, 2592000);
+                });
+            }
             stream.pipe(res);
         } catch (err) {
             console.error('Download Error:', err);
@@ -645,22 +825,39 @@ nextApp.prepare().then(async () => {
     app.use('/api/images', imageRoutes);
     app.use('/api/folders', folderRoutes);
     app.use('/api/admin', adminRoutes);
+    app.get('/api/integrations/gdrive/callback', gdriveOAuthCallback);
     app.use('/api/trash', trashRoutes);
     app.use('/api/workspaces', workspaceRoutes);
     app.use('/api/notifications', notificationRoutes);
     app.use('/api/convert', convertRoutes);
     app.use('/api/upload-by-path', pathUploadRoutes);
     app.use('/api/by-path', pathOperationRoutes);
+    app.use('/api/uploads', chunkUploadRoutes);
+    app.use('/api/webhooks', webhookRoutes);
+
+    app.get('/healthz', (req, res) => {
+        res.status(200).json({ status: 'ok', uptime: Math.round(process.uptime()), timestamp: new Date().toISOString() });
+    });
+
+    app.get('/readyz', async (req, res) => {
+        const mongoReady = mongoose.connection.readyState === 1;
+        const redisReady = await pingRedis();
+        const statusCode = mongoReady ? 200 : 503;
+        res.status(statusCode).json({
+            status: mongoReady ? 'ready' : 'not_ready',
+            dependencies: {
+                mongodb: mongoReady ? 'connected' : 'disconnected',
+                redis: redisReady ? 'connected' : 'degraded',
+            },
+            timestamp: new Date().toISOString(),
+        });
+    });
 
     app.get('/api/health', (req, res) => {
         res.json({ status: 'ok', message: 'ImageCDN API is running' });
     });
 
-    // 7. ── NEW: Dashboard SPA Router ──────────────────────────────
-    // If the user visits /dashboard/ANYTHING, force Next.js to render the base /dashboard file
-    app.get('/dashboard/*', (req, res) => {
-        return nextApp.render(req, res, '/dashboard', req.query);
-    });
+    // 7. Next.js Catch-All (including /dashboard/* handled natively by /dashboard/[...slug])
 
     // 8. CRITICAL: Next.js Catch-All
     // If the request didn't match ANY of the Express routes above, 
@@ -676,6 +873,10 @@ nextApp.prepare().then(async () => {
     });
 
     // 9. Start Server (Bound to the HTTP server instance)
+    if (process.env.DISABLE_BACKGROUND_JOBS !== 'true') {
+        startTrashPurgeScheduler();
+    }
+
     server.listen(PORT, () => {
         console.log(`INFO: Unified Application running on http://localhost:${PORT}`);
     });

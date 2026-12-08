@@ -25,7 +25,7 @@ export default function TwoFactorSetup() {
 
   useEffect(() => {
     if (!tempToken) {
-      router.push('/login')
+      router.replace('/login')
       return
     }
     fetchSetupData()
@@ -41,7 +41,7 @@ export default function TwoFactorSetup() {
       toast.error(msg)
       if (err.response?.status === 401) {
         clearPendingAuth()
-        router.push('/login')
+        router.replace('/login')
       }
     } finally {
       setLoading(false)
@@ -65,7 +65,7 @@ export default function TwoFactorSetup() {
 localStorage.setItem('cdn_token', data.token)
 
 toast.success("2FA enabled and setup complete!")
-router.push('/dashboard')
+router.replace('/dashboard')
     } catch (err) {
       const msg = err.response?.data?.message || 'Verification failed.'
       toast.error(msg)

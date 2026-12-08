@@ -52,6 +52,15 @@ const userSchema = new mongoose.Schema({
         type: Number,
         default: 500 * 1024 * 1024,
     },
+    storageProvider: {
+        type: String,
+        enum: ['gridfs', 's3', 'gdrive'],
+        default: 'gridfs',
+    },
+    gdriveRootFolderId: {
+        type: String,
+        default: null,
+    },
     failedLoginAttempts: {
         type: Number,
         default: 0,

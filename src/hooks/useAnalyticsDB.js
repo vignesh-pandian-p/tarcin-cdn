@@ -73,62 +73,8 @@ export function useAnalyticsDB(rawData) {
         })()
     }, [])
 
-    // ── 2. Upsert data whenever rawData or ready state changes ───────────────
-    useEffect(() => {
-        if (!ready || !connRef.current || !rawData?.length) return
-
-        ;(async () => {
-            try {
-                const conn = connRef.current
-                await conn.query(`DELETE FROM assets`)
-
-                // Build batch INSERT via parameterised rows
-                const rows = rawData.map(a => {
-                    let ext = '';
-                    const name = a.originalName || '';
-                    const lastDot = name.lastIndexOf('.');
-                    if (lastDot > 0 && lastDot < name.length - 1) {
-                        ext = name.substring(lastDot + 1).toLowerCase();
-                    }
-                    
-                    // Fallback to mimeType if extension is missing or looks like a full filename
-                    if (!ext || ext.length > 12) {
-                        if (a.mimeType) {
-                            const m = a.mimeType.split('/');
-                            if (m.length === 2) {
-                                ext = m[1].toLowerCase();
-                                if (ext.startsWith('vnd.')) ext = ext.split('.').pop();
-                                if (ext.startsWith('x-')) ext = ext.substring(2);
-                            }
-                        }
-                    }
-                    if (!ext || ext.length > 12) ext = 'unknown';
-
-                    const safeName   = (a.originalName || 'Untitled').replace(/'/g, "''");
-                    const safeMime   = (a.mimeType || 'unknown').replace(/'/g, "''");
-                    const safeExt    = ext.replace(/'/g, "''");
-                    const safeFolder = (a.folderId?.name || 'Root').replace(/'/g, "''");
-                    const createdAt  = a.createdAt ? `'${new Date(a.createdAt).toISOString()}'` : 'NULL';
-
-                    return `('${String(a._id)}','${safeName}','${safeMime}','${safeExt}','${safeFolder}',${Number(a.size || 0)},${Number(a.views || 0)},${createdAt})`;
-                });
-
-                // Insert in chunks of 500 to avoid huge single queries
-                const CHUNK = 500
-                for (let i = 0; i < rows.length; i += CHUNK) {
-                    const chunk = rows.slice(i, i + CHUNK).join(',\n')
-                    await conn.query(`INSERT INTO assets VALUES ${chunk}`)
-                }
-
-                await runQueries(conn)
-            } catch (err) {
-                console.error('[useAnalyticsDB] data load failed:', err)
-            }
-        })()
-    }, [ready, rawData])
-
-    // ── 3. Run all analytics queries ─────────────────────────────────────────
-    async function runQueries(conn) {
+    // ── 2. Run all analytics queries ─────────────────────────────────────────
+    const runQueries = useCallback(async (conn) => {
         // Top 10 by views
         const top10Res = await conn.query(`
             SELECT id, name, mime_type, ext, folder_name, size, views
@@ -178,20 +124,101 @@ export function useAnalyticsDB(rawData) {
         `)
         const row = arrowToObjects(insightRes)[0] || {}
         setInsights(row)
-    }
+    }, [])
+
+    // ── 3. Upsert data whenever rawData or ready state changes ───────────────
+    useEffect(() => {
+        if (!ready || !connRef.current) return
+
+        ;(async () => {
+            try {
+                const conn = connRef.current
+                await conn.query(`DELETE FROM assets`)
+
+                if (!rawData?.length) {
+                    setTopFiles([])
+                    setAllFiles([])
+                    setTypeBreakdown([])
+                    setInsights({
+                        total_files: 0,
+                        total_views: 0,
+                        max_views: 0,
+                        total_size: 0,
+                        unique_types: 0,
+                        top_file: null,
+                        top_type: null,
+                    })
+                    return
+                }
+
+                await conn.query('BEGIN TRANSACTION')
+                const stmt = await conn.prepare(
+                    'INSERT INTO assets VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS TIMESTAMP))'
+                )
+                try {
+                    for (const a of rawData) {
+                        let ext = ''
+                        const name = a.originalName || ''
+                        const lastDot = name.lastIndexOf('.')
+                        if (lastDot > 0 && lastDot < name.length - 1) {
+                            ext = name.substring(lastDot + 1).toLowerCase()
+                        }
+
+                        // Fallback to mimeType if extension is missing or looks like a full filename
+                        if (!ext || ext.length > 12) {
+                            if (a.mimeType) {
+                                const m = a.mimeType.split('/')
+                                if (m.length === 2) {
+                                    ext = m[1].toLowerCase()
+                                    if (ext.startsWith('vnd.')) ext = ext.split('.').pop()
+                                    if (ext.startsWith('x-')) ext = ext.substring(2)
+                                }
+                            }
+                        }
+                        if (!ext || ext.length > 12) ext = 'unknown'
+
+                        await stmt.query(
+                            String(a._id),
+                            a.originalName || 'Untitled',
+                            a.mimeType || 'unknown',
+                            ext,
+                            a.folderId?.name || 'Root',
+                            Number(a.size || 0),
+                            Number(a.views || 0),
+                            a.createdAt ? new Date(a.createdAt).toISOString() : null
+                        )
+                    }
+                    await conn.query('COMMIT')
+                } catch (insertErr) {
+                    await conn.query('ROLLBACK').catch(() => {})
+                    throw insertErr
+                } finally {
+                    await stmt.close()
+                }
+
+                await runQueries(conn)
+            } catch (err) {
+                console.error('[useAnalyticsDB] data load failed:', err)
+            }
+        })()
+    }, [ready, rawData, runQueries])
 
     // ── 4. Expose a live search query function ────────────────────────────────
     const searchFiles = useCallback(async (term) => {
         if (!connRef.current) return []
-        const safe = (term || '').replace(/'/g, "''")
-        const res  = await connRef.current.query(`
+        const stmt = await connRef.current.prepare(`
             SELECT id, name, mime_type, ext, folder_name, size, views, created_at
             FROM   assets
-            WHERE  name ILIKE '%${safe}%'
+            WHERE  name ILIKE ?
             ORDER  BY views DESC
             LIMIT  200
         `)
-        return arrowToObjects(res)
+        try {
+            const res = await stmt.query(`%${term || ''}%`)
+            return arrowToObjects(res)
+        } finally {
+            await stmt.close()
+        }
     }, [])
 
     return { ready, initialising, error, topFiles, allFiles, typeBreakdown, insights, searchFiles }

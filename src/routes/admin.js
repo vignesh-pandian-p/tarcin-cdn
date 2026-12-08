@@ -12,11 +12,15 @@ const StorageRequest = require('../models/StorageRequest');
 const Workspace = require('../models/Workspace');
 const Log = require('../models/Log');
 const { logAction } = require('../utils/logger');
+const { adminStorageRouter } = require('./adminStorage');
+const { resolveAssetProvider, getStorageConfig } = require('../storage');
+const { releaseUserQuota } = require('../utils/quotaHelper');
 
 const router = express.Router();
 
 // All admin routes require auth + admin role
 router.use(authMiddleware, adminMiddleware);
+router.use('/storage', adminStorageRouter);
 
 async function notifyAdminsAboutStorageReview({ io, type, title, message, metadata, storageRequest }) {
     const admins = await User.find({ role: 'admin' }, 'userId');
@@ -48,6 +52,45 @@ router.get('/logs', async (req, res) => {
     } catch (err) {
         console.error('Admin fetch logs error:', err);
         res.status(500).json({ message: 'Server error' });
+
+function safeCsvCell(value) {
+    let str = String(value ?? '');
+    if (/^[=+\-@\t\r]/.test(str)) {
+        str = "'" + str;
+    }
+    return `"${str.replace(/"/g, '""')}"`;
+}
+
+// ─── GET /api/admin/logs/export — export audit logs as CSV or JSON ────────────
+router.get('/logs/export', async (req, res) => {
+    try {
+        const format = String(req.query.format || 'csv').toLowerCase();
+        const logs = await Log.find().sort({ timestamp: -1 }).limit(5000).lean();
+
+        if (format === 'json') {
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.setHeader('Content-Disposition', 'attachment; filename="tarcin-audit-logs.json"');
+            return res.send(JSON.stringify(logs, null, 2));
+        }
+
+        const header = ['timestamp', 'username', 'userId', 'action', 'details', 'ip'].join(',');
+        const rows = logs.map((l) => [
+            safeCsvCell(l.timestamp ? new Date(l.timestamp).toISOString() : ''),
+            safeCsvCell(l.username),
+            safeCsvCell(l.userId),
+            safeCsvCell(l.action),
+            safeCsvCell(l.details),
+            safeCsvCell(l.ip),
+        ].join(','));
+
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', 'attachment; filename="tarcin-audit-logs.csv"');
+        return res.send([header, ...rows].join('\n'));
+    } catch (err) {
+        console.error('Export logs error:', err);
+        res.status(500).json({ message: 'Failed to export audit logs' });
+    }
+});
     }
 });
 
@@ -72,25 +115,26 @@ router.get('/system-stats', async (req, res) => {
 // ─── GET /api/admin/users — list all users with asset count ───────────────────
 router.get('/users', async (req, res) => {
     try {
-        const users = await User.find({}, '-password').sort({ createdAt: -1 });
+        const [users, counts] = await Promise.all([
+            User.find({}, '-password').sort({ createdAt: -1 }).lean(),
+            Asset.aggregate([
+                { $group: { _id: '$userId', fileCount: { $sum: 1 } } },
+            ]),
+        ]);
 
-        // Attach asset count per user
-        const usersWithCount = await Promise.all(
-            users.map(async (u) => {
-                const fileCount = await Asset.countDocuments({ userId: u.userId });
-                return {
-                    _id: u._id,
-                    username: u.username,
-                    email: u.email,
-                    userId: u.userId,
-                    role: u.role,
-                    createdAt: u.createdAt,
-                    fileCount,
-                    usedBytes: u.usedBytes || 0,
-                    quotaBytes: u.quotaBytes || (500 * 1024 * 1024),
-                };
-            })
-        );
+        const countMap = new Map(counts.map(c => [c._id, c.fileCount]));
+        const usersWithCount = users.map((u) => ({
+            _id: u._id,
+            username: u.username,
+            email: u.email,
+            userId: u.userId,
+            role: u.role,
+            createdAt: u.createdAt,
+            fileCount: countMap.get(u.userId) || 0,
+            usedBytes: u.usedBytes || 0,
+            quotaBytes: u.quotaBytes || (500 * 1024 * 1024),
+            storageProvider: u.storageProvider || 'gridfs',
+        }));
 
         res.json(usersWithCount);
     } catch (err) {
@@ -102,7 +146,7 @@ router.get('/users', async (req, res) => {
 // ─── POST /api/admin/users — create a new user ────────────────────────────────
 router.post('/users', async (req, res) => {
     try {
-        const { username, email, password, role } = req.body;
+        const { username, email, password, role, storageProvider } = req.body;
 
         if (!username || !email || !password) {
             return res.status(400).json({ message: 'Username, email, and password are required' });
@@ -119,8 +163,22 @@ router.post('/users', async (req, res) => {
         const hashedPassword = await bcrypt.hash(password, 12);
         const userId = uuidv4();
         const assignedRole = role === 'admin' ? 'admin' : 'user';
+        const cfg = await getStorageConfig();
+        let assignedProvider = ['gridfs', 's3', 'gdrive'].includes(storageProvider)
+            ? storageProvider
+            : (cfg.defaultProvider || 'gridfs');
+        if (assignedProvider !== 'gridfs' && !cfg.enabledProviders?.[assignedProvider]) {
+            return res.status(400).json({ message: `Storage platform "${assignedProvider}" is not enabled.` });
+        }
 
-        const user = new User({ username, email, password: hashedPassword, userId, role: assignedRole });
+        const user = new User({
+            username,
+            email,
+            password: hashedPassword,
+            userId,
+            role: assignedRole,
+            storageProvider: assignedProvider,
+        });
         await user.save();
 
         res.status(201).json({
@@ -131,6 +189,7 @@ router.post('/users', async (req, res) => {
                 email: user.email,
                 userId: user.userId,
                 role: user.role,
+                storageProvider: user.storageProvider || 'gridfs',
                 createdAt: user.createdAt,
                 fileCount: 0,
             },
@@ -173,14 +232,15 @@ router.delete('/users/:id', async (req, res) => {
         const user = await User.findById(req.params.id);
         if (!user) return res.status(404).json({ message: 'User not found' });
 
-        // Delete all assets from DB
-        await Asset.deleteMany({ userId: user.userId });
-
-        // Delete all folders from DB
-        await Folder.deleteMany({ userId: user.userId });
-
-        // Delete all GridFS files for this user
+        // Delete stored blobs across all providers before removing DB records
+        const userAssets = await Asset.find({ userId: user.userId }, { filename: 1, storageProvider: 1, storageKey: 1 }).lean();
+        await Promise.all(userAssets.map(async (asset) => {
+            const { provider, storageConfig } = await resolveAssetProvider(asset);
+            return provider.deleteObject(asset, storageConfig);
+        }));
         await deleteUserGridFSFiles(user.userId);
+        await Asset.deleteMany({ userId: user.userId });
+        await Folder.deleteMany({ userId: user.userId });
 
         // Delete user
         await User.findByIdAndDelete(req.params.id);
@@ -268,30 +328,42 @@ router.post('/recalculate-all', async (req, res) => {
 // ─── GET /api/admin/workspaces — list all workspaces ──────────────────────────
 router.get('/workspaces', async (req, res) => {
     try {
-        const workspaces = await Workspace.find().sort({ createdAt: -1 });
-        const populated = await Promise.all(workspaces.map(async (ws) => {
-            const memberDetails = await Promise.all(ws.members.map(async (m) => {
-                const user = await User.findOne({ userId: m.userId });
-                return {
-                    ...m.toObject(),
-                    user: user ? { username: user.username, email: user.email } : null
-                };
-            }));
-            
-            const fileCount = await Asset.countDocuments({ workspaceId: ws._id });
-            const totalSize = await Asset.aggregate([
-                { $match: { workspaceId: ws._id } },
-                { $group: { _id: null, total: { $sum: '$size' } } }
-            ]);
+        const [workspaces, assetStats] = await Promise.all([
+            Workspace.find().sort({ createdAt: -1 }).lean(),
+            Asset.aggregate([
+                { $match: { workspaceId: { $ne: null } } },
+                {
+                    $group: {
+                        _id: '$workspaceId',
+                        fileCount: { $sum: 1 },
+                        totalSize: { $sum: '$size' },
+                    },
+                },
+            ]),
+        ]);
 
+        const allMemberIds = [...new Set(
+            workspaces.flatMap(ws => (ws.members || []).map(m => m.userId)).filter(Boolean)
+        )];
+        const memberUsers = allMemberIds.length
+            ? await User.find({ userId: { $in: allMemberIds } }, 'userId username email').lean()
+            : [];
+        const userMap = new Map(memberUsers.map(u => [u.userId, { username: u.username, email: u.email }]));
+        const statsMap = new Map(assetStats.map(s => [String(s._id), s]));
+
+        const populated = workspaces.map((ws) => {
+            const stats = statsMap.get(String(ws._id));
             return {
-                ...ws.toObject(),
-                members: memberDetails,
-                fileCount,
-                totalSize: totalSize[0]?.total || 0,
+                ...ws,
+                members: (ws.members || []).map(m => ({
+                    ...m,
+                    user: userMap.get(m.userId) || null,
+                })),
+                fileCount: stats?.fileCount || 0,
+                totalSize: stats?.totalSize || 0,
             };
-        }));
-        
+        });
+
         res.json(populated);
     } catch (err) {
         console.error('Admin list workspaces error:', err);
@@ -317,11 +389,12 @@ router.delete('/workspaces/:id', async (req, res) => {
             if (!quotaDeltas[asset.userId]) quotaDeltas[asset.userId] = 0;
             quotaDeltas[asset.userId] += asset.size;
 
-            await deleteGridFSFile(asset.filename);
+            const { provider, storageConfig } = await resolveAssetProvider(asset);
+            await provider.deleteObject(asset, storageConfig);
         }
 
         for (const [userId, bytes] of Object.entries(quotaDeltas)) {
-            await User.updateOne({ userId }, { $inc: { usedBytes: -bytes } });
+            await releaseUserQuota(userId, bytes);
         }
 
         // 3. Clear DB

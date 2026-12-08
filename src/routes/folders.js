@@ -7,6 +7,7 @@ const path = require('path');
 const { updateUserUsage } = require('../utils/quotaHelper');
 const workspaceAuth = require('../middleware/workspaceAuth');
 const Workspace = require('../models/Workspace');
+const { resolveUploadPolicy, getStorageConfig, gdriveProvider } = require('../storage');
 
 const roleHierarchy = { 'Owner': 4, 'Admin': 3, 'Member': 2, 'Viewer': 1 };
 
@@ -16,34 +17,34 @@ function escapeRegex(value = '') {
     return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-// Helper: Recursively soft delete all subfolders and their assets
+// Helper: Recursively soft delete all subfolders and their assets in batches
 async function softDeleteFolderCascade(folderId, userFilterId) {
-    const childFilter = { parentId: folderId };
-    if (userFilterId) childFilter.userId = userFilterId;
+    const baseFilter = userFilterId ? { userId: userFilterId } : {};
+    const collectedFolderIds = [folderId];
+    let frontier = [folderId];
 
-    // Find all direct child folders
-    const childFolders = await Folder.find(childFilter);
-    for (const child of childFolders) {
-        await softDeleteFolderCascade(child._id, userFilterId);
+    while (frontier.length > 0) {
+        const children = await Folder.find(
+            { parentId: { $in: frontier }, ...baseFilter },
+            { _id: 1 }
+        ).lean();
+        if (children.length === 0) break;
+        const childIds = children.map(c => c._id);
+        collectedFolderIds.push(...childIds);
+        frontier = childIds;
     }
 
-    // Soft delete all assets inside this folder
-    const assetFilter = { folderId };
-    if (userFilterId) assetFilter.userId = userFilterId;
-    const assets = await Asset.find(assetFilter);
-    for (const asset of assets) {
-        asset.isTrashed = true;
-        asset.trashedAt = new Date();
-        await asset.save();
-    }
-
-    // Soft delete this folder
-    const folder = await Folder.findById(folderId);
-    if (folder) {
-        folder.isTrashed = true;
-        folder.trashedAt = new Date();
-        await folder.save();
-    }
+    const trashedAt = new Date();
+    await Promise.all([
+        Asset.updateMany(
+            { folderId: { $in: collectedFolderIds }, ...baseFilter },
+            { $set: { isTrashed: true, trashedAt } }
+        ),
+        Folder.updateMany(
+            { _id: { $in: collectedFolderIds }, ...baseFilter },
+            { $set: { isTrashed: true, trashedAt } }
+        ),
+    ]);
 }
 
 // POST /api/folders — Create folder
@@ -78,6 +79,14 @@ router.post('/', authMiddleware, workspaceAuth('Member'), async (req, res) => {
             workspaceId: workspaceId,
         });
         await folder.save();
+
+        resolveUploadPolicy({ userId: req.user.userId, workspaceId })
+            .then(({ providerName, provider, storageConfig }) => {
+                if (providerName === 'gdrive') {
+                    return provider.ensureFolder(folder, { userId: req.user.userId, workspaceId }, storageConfig);
+                }
+            })
+            .catch((syncErr) => console.warn('[GDrive] Folder create sync failed:', syncErr.message));
 
         res.status(201).json({ message: 'Folder created', folder });
 
@@ -227,6 +236,10 @@ router.patch('/:id', authMiddleware, async (req, res) => {
         folder.name = name.trim();
         await folder.save();
 
+        if (folder.driveFolderId) {
+            getStorageConfig().then(cfg => gdriveProvider.renameFolder(folder, folder.name, cfg)).catch(() => {});
+        }
+
         res.json({ message: 'Folder renamed', folder });
 
         const io = req.app.get('io');
@@ -266,6 +279,14 @@ router.patch('/:id/move', authMiddleware, async (req, res) => {
         folder.parentId = parentId || null;
         await folder.save();
 
+        if (folder.driveFolderId) {
+            (async () => {
+                const cfg = await getStorageConfig();
+                const parentDoc = parentId ? await Folder.findById(parentId) : null;
+                await gdriveProvider.moveFolder(folder, parentDoc, cfg);
+            })().catch(() => {});
+        }
+
         res.json({ message: 'Folder moved', folder });
 
         const io = req.app.get('io');
@@ -297,6 +318,9 @@ router.delete('/:id', authMiddleware, async (req, res) => {
         }
 
         await softDeleteFolderCascade(folder._id, folder.workspaceId ? null : req.user.userId);
+        if (folder.driveFolderId) {
+            getStorageConfig().then(cfg => gdriveProvider.trashFolder(folder, true, cfg)).catch(() => {});
+        }
         
         // No quota decrement for soft deletion
 
@@ -314,4 +338,5 @@ router.delete('/:id', authMiddleware, async (req, res) => {
     }
 });
 
+router.softDeleteFolderCascade = softDeleteFolderCascade;
 module.exports = router;
