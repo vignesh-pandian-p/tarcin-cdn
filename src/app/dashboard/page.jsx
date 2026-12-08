@@ -283,7 +283,7 @@ const DashboardView = () => {
   const searchParams = useSearchParams()
 
   const authStore = useAuthStore(useShallow(state => ({ user: state.user, isAdmin: state.isAdmin, logout: state.logout, fetchMe: state.fetchMe, isLoggedIn: state.isLoggedIn, isInitializing: state.isInitializing, initializeAuth: state.initializeAuth })))
-  const explorerStore = useExplorerStore(useShallow(state => ({ folders: state.folders, images: state.images, breadcrumb: state.breadcrumb, currentFolderId: state.currentFolderId, loading: state.loading, navigateTo: state.navigateTo, uploadImage: state.uploadImage, fetchContents: state.fetchContents, createFolder: state.createFolder, renameFolder: state.renameFolder, deleteFolder: state.deleteFolder, renameImage: state.renameImage, moveImage: state.moveImage, deleteImage: state.deleteImage, fetchAllFolders: state.fetchAllFolders, resolvePath: state.resolvePath, handleSocketEvent: state.handleSocketEvent, allFolders: state.allFolders, selectedIds: state.selectedIds, setSelectedIds: state.setSelectedIds, clearSelectedIds: state.clearSelectedIds, toggleSelectedId: state.toggleSelectedId })))
+  const explorerStore = useExplorerStore(useShallow(state => ({ folders: state.folders, images: state.images, breadcrumb: state.breadcrumb, currentFolderId: state.currentFolderId, loading: state.loading, navigateTo: state.navigateTo, uploadImage: state.uploadImage, fetchContents: state.fetchContents, createFolder: state.createFolder, renameFolder: state.renameFolder, deleteFolder: state.deleteFolder, renameImage: state.renameImage, replaceImage: state.replaceImage, moveImage: state.moveImage, deleteImage: state.deleteImage, fetchAllFolders: state.fetchAllFolders, resolvePath: state.resolvePath, handleSocketEvent: state.handleSocketEvent, allFolders: state.allFolders, selectedIds: state.selectedIds, setSelectedIds: state.setSelectedIds, clearSelectedIds: state.clearSelectedIds, toggleSelectedId: state.toggleSelectedId })))
   const workspaceStore = useWorkspaceStore(useShallow(state => ({ workspaces: state.workspaces, currentWorkspace: state.currentWorkspace, setCurrentWorkspace: state.setCurrentWorkspace, fetchWorkspaces: state.fetchWorkspaces, handleSocketEvent: state.handleSocketEvent })))
   const ask = useConfirmStore(state => state.ask)
   const trashStore = useTrashStore(useShallow(state => ({ trashedFolders: state.trashedFolders, trashedImages: state.trashedImages, loading: state.loading, fetchTrash: state.fetchTrash, emptyTrash: state.emptyTrash, restoreItem: state.restoreItem, permanentDelete: state.permanentDelete, bulkRestoreItems: state.bulkRestoreItems, bulkPermanentDelete: state.bulkPermanentDelete })))
@@ -1011,7 +1011,7 @@ const DashboardView = () => {
       toast.success('Asset replaced — CDN URL remained constant!')
       closeModals()
     } catch (err) {
-      setModal(p => ({ ...p, error: err.response?.data?.message || 'Failed to replace asset', loading: false }))
+      setModal(p => ({ ...p, error: err.response?.data?.message || err.message || 'Failed to replace asset', loading: false }))
     }
   }
   const openMoveImage = (img) => setModal(p => ({ ...p, moveImage: true, targetItem: img, targetFolderId: img.folderId || null, error: '' }))
