@@ -21,7 +21,11 @@ app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
 // Public CDN serving — /cdn/:userId/:filename
-app.use('/cdn', express.static(path.join(__dirname, 'uploads')));
+app.use('/cdn', express.static(path.join(__dirname, 'uploads'), {
+    setHeaders: (res) => {
+        res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+    },
+}));
 
 // API Routes
 app.use('/api/auth', authRoutes);

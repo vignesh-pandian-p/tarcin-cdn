@@ -107,6 +107,18 @@ export const useExplorerStore = defineStore('explorer', () => {
         if (idx !== -1) images.value[idx] = { ...images.value[idx], ...data.image }
     }
 
+    async function replaceImage(imageId, file, keepOriginalName = true) {
+        const formData = new FormData()
+        formData.append('image', file)
+        formData.append('keepOriginalName', String(keepOriginalName))
+        const { data } = await api.put(`/images/${imageId}/replace`, formData, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+        })
+        const idx = images.value.findIndex(i => i._id === imageId)
+        if (idx !== -1) images.value[idx] = { ...images.value[idx], ...data.image }
+        return data.image
+    }
+
     async function moveImage(imageId, targetFolderId) {
         await api.patch(`/images/${imageId}/move`, { folderId: targetFolderId || null })
         images.value = images.value.filter(i => i._id !== imageId)
@@ -121,6 +133,6 @@ export const useExplorerStore = defineStore('explorer', () => {
         currentFolderId, breadcrumb, folders, images, loading, error, allFolders, isEmpty,
         navigateTo, fetchContents, fetchAllFolders,
         createFolder, renameFolder, deleteFolder,
-        uploadImage, renameImage, moveImage, deleteImage,
+        uploadImage, renameImage, replaceImage, moveImage, deleteImage,
     }
 })
