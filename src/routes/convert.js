@@ -110,7 +110,13 @@ router.get('/:assetId', optionalAuth, async (req, res) => {
 
                 res.set('Content-Type', 'application/pdf');
                 res.set('Content-Disposition', `inline; filename="${encodeURIComponent(asset.originalName)}.pdf"`);
-                res.set('Cache-Control', 'public, max-age=2592000');
+                if (req.query.v) {
+                    res.set('Cache-Control', 'public, max-age=2592000');
+                } else {
+                    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+                    res.set('CDN-Cache-Control', 'no-store');
+                    res.set('Cloudflare-CDN-Cache-Control', 'no-store');
+                }
                 if (analyticsOptions) trackAssetViewAfterSuccessfulResponse(res, analyticsOptions);
                 return res.end(pdfBuf);
             } catch (err) {

@@ -18,7 +18,7 @@ const http = require('http');
 const { Server } = require('socket.io');
 const { escapeHtml } = require('./src/utils/spreadsheetHtml');
 const { getCachedBinary, setCachedBinary, getCached, setCached, pingRedis } = require('./src/utils/redisCache');
-const { buildScopedEtag, applyCdnHeaders } = require('./src/utils/cdnHeaders');
+const { buildScopedEtag, applyNoStoreHeaders, applyCdnHeaders } = require('./src/utils/cdnHeaders');
 const { resolveAssetProvider } = require('./src/storage');
 const { parseImageTransform, transformImageBuffer } = require('./src/utils/imageTransform');
 const { extractVideoPosterWebp } = require('./src/utils/videoThumbnail');
@@ -332,6 +332,15 @@ nextApp.prepare().then(async () => {
 </body></html>`;
     }
 
+    async function findAssetByScopeAndFilename(AssetModel, scopeId, filename) {
+        const mongoose = require('mongoose');
+        const orFilters = [{ userId: scopeId }];
+        if (mongoose.Types.ObjectId.isValid(scopeId)) {
+            orFilters.push({ workspaceId: scopeId });
+        }
+        return AssetModel.findOne({ filename, $or: orFilters });
+    }
+
     // 4a. /view/:userId/:filename — dedicated browser preview page (always HTML)
     app.get('/view/:userId/:filename', async (req, res) => {
         const { userId, filename } = req.params;
@@ -340,7 +349,7 @@ nextApp.prepare().then(async () => {
             const cacheKeyMeta = `cache:asset_meta:${userId}:${filename}`;
             let asset = await getCached(cacheKeyMeta);
             if (!asset) {
-                asset = await Asset.findOne({ userId, filename });
+                asset = await findAssetByScopeAndFilename(Asset, userId, filename);
                 if (asset) setCached(cacheKeyMeta, asset, 2592000);
             }
             if (!asset) return res.status(404).send('<h2>File not found</h2>');
@@ -370,7 +379,7 @@ nextApp.prepare().then(async () => {
             }
 
             res.setHeader('Content-Type', 'text/html; charset=utf-8');
-            res.setHeader('Cache-Control', 'no-cache');
+            applyNoStoreHeaders(res);
             if (fileContent !== null) trackAssetViewAfterSuccessfulResponse(res, {
                 app: req.app,
                 userId,
@@ -450,7 +459,7 @@ nextApp.prepare().then(async () => {
                 asset = await getCached(cacheKeyMeta);
                 if (!asset) {
                     const Asset = require('./src/models/Asset');
-                    asset = await Asset.findOne({ userId, filename });
+                    asset = await findAssetByScopeAndFilename(Asset, userId, filename);
                     if (asset) setCached(cacheKeyMeta, asset, 2592000);
                 }
                 if (asset && asset.mimeType && !contentType) {
@@ -481,6 +490,7 @@ nextApp.prepare().then(async () => {
             contentType,
             filename,
             isTransformed: Boolean(transformOpts || isVideoPosterEligible),
+            hasExplicitVersion: Boolean(req.query.v),
         });
         if (transformOpts?.varyAccept) {
             res.setHeader('Vary', 'Accept');
@@ -507,9 +517,9 @@ nextApp.prepare().then(async () => {
         const assetVer = asset?.updatedAt ? new Date(asset.updatedAt).getTime() : '0';
         const txCacheKey = transformOpts
             ? (transformOpts.isThumb
-                ? `cache:asset_thumb:${userId}:${filename}`
+                ? `cache:asset_thumb:${userId}:${filename}:${assetVer}`
                 : `cache:asset_tx:${userId}:${filename}:${assetVer}:${transformOpts.variant}`)
-            : (isVideoPosterEligible ? `cache:asset_thumb:${userId}:${filename}` : null);
+            : (isVideoPosterEligible ? `cache:asset_thumb:${userId}:${filename}:${assetVer}` : null);
 
         if (txCacheKey) {
             const cachedVariant = await getCachedBinary(txCacheKey);
@@ -524,7 +534,7 @@ nextApp.prepare().then(async () => {
             }
         }
 
-        const cacheKeyData = userId ? `cache:asset_data:${userId}:${filename}` : null;
+        const cacheKeyData = userId ? `cache:asset_data:${userId}:${filename}:${assetVer}` : null;
         const cachedBinary = cacheKeyData ? await getCachedBinary(cacheKeyData) : null;
 
         if (transformOpts && cachedBinary) {
@@ -698,7 +708,7 @@ nextApp.prepare().then(async () => {
                 const cacheKeyMeta = `cache:asset_meta:${userId}:${filename}`;
                 cachedAsset = await getCached(cacheKeyMeta);
                 if (!cachedAsset) {
-                    cachedAsset = await Asset.findOne({ userId, filename });
+                    cachedAsset = await findAssetByScopeAndFilename(Asset, userId, filename);
                     if (cachedAsset) setCached(cacheKeyMeta, cachedAsset, 2592000);
                 }
             } catch (err) {}
@@ -719,7 +729,8 @@ nextApp.prepare().then(async () => {
             const escapeHtml = (unsafe) => (unsafe||'').toString().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
             const displayName = cachedAsset?.originalName || filename;
             const viewEventId = `${userId}:${filename}:${Date.now()}:${Math.random().toString(36).slice(2)}`;
-            const rawUrl = `${req.protocol}://${req.get('host')}/cdn/${userId}/${filename}?raw=true&view=1&ve=${encodeURIComponent(viewEventId)}`;
+            const htmlVer = cachedAsset?.updatedAt ? new Date(cachedAsset.updatedAt).getTime() : Date.now();
+            const rawUrl = `${req.protocol}://${req.get('host')}/cdn/${userId}/${filename}?raw=true&v=${encodeURIComponent(htmlVer)}&view=1&ve=${encodeURIComponent(viewEventId)}`;
             const downloadUrl = `/api/download/${userId}/${filename}`;
             let mediaHtml = '';
             if (ext === 'pdf') {
@@ -736,12 +747,12 @@ nextApp.prepare().then(async () => {
             const topbarHtml = showTopbar ? `<div class="topbar"><a href="/" class="brand"><img src="/tarcin-cdn-logo.svg" alt="TarcinCDN" class="brand-logo">${escapeHtml(displayName)}</a><div class="topbar-right"><a href="${escapeHtml(downloadUrl)}" download class="btn btn-primary" title="Download"><span class="material-symbols-outlined" style="font-size:19px">download</span></a></div></div>` : '';
             const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>TarcinCDN - ${escapeHtml(displayName)}</title><link rel="icon" type="image/png" href="/favicon.ico?v=5" /><link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" /><style>body,html{margin:0;padding:0;width:100%;height:100vh;display:flex;flex-direction:column;overflow:hidden;background:${bg};font-family:'Ubuntu',sans-serif}.topbar{background:#fff;border-bottom:1px solid #e2e8f0;padding:0 24px;height:58px;display:flex;align-items:center;justify-content:space-between;flex-shrink:0;box-shadow:0 1px 4px rgba(0,0,0,.06)}.brand{display:flex;align-items:center;font-weight:800;font-size:17px;color:#1e293b;text-decoration:none}.brand-logo{width:26px;height:26px;object-fit:contain;margin-right:10px}.topbar-right{display:flex;align-items:center;gap:10px}.btn{display:inline-flex;align-items:center;gap:7px;padding:9px 20px;border-radius:9px;font-size:13.5px;font-weight:700;text-decoration:none;border:none;cursor:pointer;transition:all .15s;font-family:inherit}.btn-primary{background:#2563eb;color:#fff}.btn-primary:hover{background:#1d4ed8}.media-container{flex:1;display:flex;overflow:hidden;justify-content:center;align-items:center}</style></head><body>${topbarHtml}<div class="media-container">${mediaHtml}</div></body></html>`;
             res.setHeader('Content-Type', 'text/html; charset=utf-8');
-            res.setHeader('Cache-Control', 'no-cache');
+            applyNoStoreHeaders(res);
             return res.send(html);
         }
 
         if (isTopLevelNavigation && !isNativeMedia) {
-            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            applyNoStoreHeaders(res);
             return res.redirect(302, `/view/${userId}/${filename}`);
         }
 
@@ -755,7 +766,7 @@ nextApp.prepare().then(async () => {
             return streamFromGridFS(req, res, filename, null, userId, cdnViewOptions);
         }
 
-        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        applyNoStoreHeaders(res);
         return res.redirect(302, `/view/${userId}/${filename}`);
     });
 
@@ -772,14 +783,16 @@ nextApp.prepare().then(async () => {
             const cacheKeyMeta = `cache:asset_meta:${userId}:${filename}`;
             let asset = await getCached(cacheKeyMeta);
             if (!asset) {
-                asset = await AssetModel.findOne({ userId, filename });
+                asset = await findAssetByScopeAndFilename(AssetModel, userId, filename);
                 if (asset) setCached(cacheKeyMeta, asset, 2592000);
             }
             const downloadName = asset?.originalName || filename;
             res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(downloadName)}"`);
             res.setHeader('Content-Type', asset?.mimeType || 'application/octet-stream');
 
-            const cacheKeyData = `cache:asset_data:${userId}:${filename}`;
+            const assetVer = asset?.updatedAt ? new Date(asset.updatedAt).getTime() : '0';
+            applyNoStoreHeaders(res);
+            const cacheKeyData = `cache:asset_data:${userId}:${filename}:${assetVer}`;
             const cachedBinary = await getCachedBinary(cacheKeyData);
             if (cachedBinary) {
                 res.setHeader('Content-Length', cachedBinary.length);

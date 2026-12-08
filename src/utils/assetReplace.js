@@ -157,9 +157,19 @@ async function invalidateAssetCaches(asset) {
         );
     }
 
+    const cdnMatch = /\/cdn\/([^/]+)\/([^/?#]+)/.exec(asset.cdnUrl || '');
+    if (cdnMatch) {
+        const [, urlScope, urlFilename] = cdnMatch;
+        keys.push(
+            `cache:asset_meta:${urlScope}:${urlFilename}`,
+            `cache:asset_data:${urlScope}:${urlFilename}`,
+            `cache:asset_thumb:${urlScope}:${urlFilename}`,
+        );
+    }
+
     const room = asset.workspaceId ? asset.workspaceId.toString() : asset.userId.toString();
     await Promise.all([
-        invalidateCached(keys),
+        invalidateCached([...new Set(keys)]),
         invalidateSet(`keys:images:${room}`),
     ]);
 }

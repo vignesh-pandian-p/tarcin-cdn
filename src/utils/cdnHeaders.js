@@ -29,16 +29,31 @@ function buildScopedEtag({ asset, fileId, variant = '' }) {
 }
 
 /**
- * Apply security, caching, range, and CORS headers to raw CDN asset responses.
+ * Disable browser, reverse-proxy, and Cloudflare edge caching for mutable responses.
  */
-function applyCdnHeaders(res, { contentType, filename = '', isTransformed = false } = {}) {
+function applyNoStoreHeaders(res) {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('CDN-Cache-Control', 'no-store');
+    res.setHeader('Cloudflare-CDN-Cache-Control', 'no-store');
+}
+
+/**
+ * Apply security, caching, range, and CORS headers to raw CDN asset responses.
+ * Mutable constant URLs (without ?v=) disable browser & CDN edge caching so
+ * in-place replacements propagate immediately.
+ */
+function applyCdnHeaders(res, { contentType, filename = '', isTransformed = false, hasExplicitVersion = false } = {}) {
     const safeContentType = contentType || 'application/octet-stream';
     res.setHeader('Content-Type', safeContentType);
     res.setHeader('Content-Disposition', 'inline');
-    res.setHeader(
-        'Cache-Control',
-        isTransformed ? 'public, max-age=300, must-revalidate' : 'public, no-cache'
-    );
+
+    if (hasExplicitVersion) {
+        res.setHeader('Cache-Control', 'public, max-age=300, must-revalidate');
+    } else {
+        applyNoStoreHeaders(res);
+    }
+
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Accept-Ranges', 'bytes');
@@ -63,6 +78,7 @@ function getCdnBaseUrl() {
 module.exports = {
     isScriptableContentType,
     buildScopedEtag,
+    applyNoStoreHeaders,
     applyCdnHeaders,
     getCdnBaseUrl,
 };

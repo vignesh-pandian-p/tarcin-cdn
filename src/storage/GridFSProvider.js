@@ -102,14 +102,26 @@ class GridFSProvider extends StorageProvider {
         };
     }
 
+    async findLatestGridFsFile(bucket, assetOrFilename) {
+        const gridFsId = typeof assetOrFilename === 'object' ? assetOrFilename?.storageMeta?.gridFsId : null;
+        if (gridFsId && mongoose.Types.ObjectId.isValid(gridFsId)) {
+            const byId = await bucket.find({ _id: new mongoose.Types.ObjectId(gridFsId) }).limit(1).toArray();
+            if (byId.length) return byId[0];
+        }
+        const key = typeof assetOrFilename === 'string'
+            ? assetOrFilename
+            : (assetOrFilename.storageKey || assetOrFilename.filename);
+        const files = await bucket.find({ filename: key }).sort({ uploadDate: -1 }).limit(1).toArray();
+        return files[0] || null;
+    }
+
     async getObjectInfo(assetOrFilename) {
         const key = typeof assetOrFilename === 'string'
             ? assetOrFilename
             : (assetOrFilename.storageKey || assetOrFilename.filename);
         const bucket = this.getBucket();
-        const files = await bucket.find({ filename: key }).toArray();
-        if (!files.length) return null;
-        const file = files[0];
+        const file = await this.findLatestGridFsFile(bucket, assetOrFilename);
+        if (!file) return null;
         return {
             id: file._id,
             size: file.length,
@@ -119,17 +131,18 @@ class GridFSProvider extends StorageProvider {
     }
 
     async getReadStream(assetOrFilename, range = null) {
+        const bucket = this.getBucket();
+        const file = await this.findLatestGridFsFile(bucket, assetOrFilename);
+        const streamOpts = (range && Number.isFinite(range.start) && Number.isFinite(range.end))
+            ? { start: range.start, end: range.end + 1 }
+            : undefined;
+        if (file?._id) {
+            return bucket.openDownloadStream(file._id, streamOpts);
+        }
         const key = typeof assetOrFilename === 'string'
             ? assetOrFilename
             : (assetOrFilename.storageKey || assetOrFilename.filename);
-        const bucket = this.getBucket();
-        if (range && Number.isFinite(range.start) && Number.isFinite(range.end)) {
-            return bucket.openDownloadStreamByName(key, {
-                start: range.start,
-                end: range.end + 1,
-            });
-        }
-        return bucket.openDownloadStreamByName(key);
+        return bucket.openDownloadStreamByName(key, streamOpts);
     }
 
     async copyObject(asset, newFilename) {

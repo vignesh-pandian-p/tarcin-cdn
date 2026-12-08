@@ -46,6 +46,19 @@ describe('cdnHeaders utility', () => {
         assert.equal(pdfRes.headers['content-security-policy'], undefined);
     });
 
+    it('disables browser/edge caching on constant mutable URLs and allows caching when ?v= is set', () => {
+        const mutableRes = createMockRes();
+        applyCdnHeaders(mutableRes, { contentType: 'image/png', filename: 'hero.png', isTransformed: true });
+        assert.equal(mutableRes.headers['cache-control'], 'no-store, no-cache, must-revalidate, max-age=0');
+        assert.equal(mutableRes.headers['cdn-cache-control'], 'no-store');
+        assert.equal(mutableRes.headers['cloudflare-cdn-cache-control'], 'no-store');
+
+        const versionedRes = createMockRes();
+        applyCdnHeaders(versionedRes, { contentType: 'image/png', filename: 'hero.png', isTransformed: true, hasExplicitVersion: true });
+        assert.equal(versionedRes.headers['cache-control'], 'public, max-age=300, must-revalidate');
+        assert.equal(versionedRes.headers['cdn-cache-control'], undefined);
+    });
+
     it('scopes thumbnail ETags separately from full-resolution asset ETags', () => {
         const asset = { _id: '65f001122334455667788990', updatedAt: new Date('2026-01-01T00:00:00Z') };
         const fullEtag = buildScopedEtag({ asset });
