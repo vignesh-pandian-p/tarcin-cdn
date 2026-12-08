@@ -1,4 +1,5 @@
 const express = require('express');
+const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
 const { v4: uuidv4 } = require('uuid');
 const fs = require('fs');
@@ -8,34 +9,50 @@ const Image = require('../models/Image');
 const Folder = require('../models/Folder');
 const authMiddleware = require('../middleware/auth');
 const adminMiddleware = require('../middleware/admin');
+const { resolveSafePath } = require('../utils/fileSecurity');
 
 const router = express.Router();
+const UPLOADS_ROOT = path.resolve(__dirname, '..', 'uploads');
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 // All admin routes require auth + admin role
 router.use(authMiddleware, adminMiddleware);
 
-// ─── GET /api/admin/users — list all users with image count ───────────────────
+// ─── GET /api/admin/users — list all users with image count & storage usage ──
 router.get('/users', async (req, res) => {
     try {
-        const users = await User.find({}, '-password').sort({ createdAt: -1 });
+        const [users, usageStats] = await Promise.all([
+            User.find({}, '-password').sort({ createdAt: -1 }),
+            Image.aggregate([
+                {
+                    $group: {
+                        _id: '$userId',
+                        imageCount: { $sum: 1 },
+                        totalBytes: { $sum: '$size' },
+                    },
+                },
+            ]),
+        ]);
 
-        // Attach image count per user
-        const usersWithCount = await Promise.all(
-            users.map(async (u) => {
-                const imageCount = await Image.countDocuments({ userId: u.userId });
-                return {
-                    _id: u._id,
-                    username: u.username,
-                    email: u.email,
-                    userId: u.userId,
-                    role: u.role,
-                    createdAt: u.createdAt,
-                    imageCount,
-                };
-            })
+        const statsByUserId = new Map(
+            usageStats.map((s) => [s._id, { imageCount: s.imageCount, totalBytes: s.totalBytes }])
         );
 
-        res.json(usersWithCount);
+        const usersWithStats = users.map((u) => {
+            const stats = statsByUserId.get(u.userId) || { imageCount: 0, totalBytes: 0 };
+            return {
+                _id: u._id,
+                username: u.username,
+                email: u.email,
+                userId: u.userId,
+                role: u.role,
+                createdAt: u.createdAt,
+                imageCount: stats.imageCount,
+                totalBytes: stats.totalBytes,
+            };
+        });
+
+        res.json(usersWithStats);
     } catch (err) {
         console.error('Admin list users error:', err);
         res.status(500).json({ message: 'Server error' });
@@ -45,13 +62,25 @@ router.get('/users', async (req, res) => {
 // ─── POST /api/admin/users — create a new user ────────────────────────────────
 router.post('/users', async (req, res) => {
     try {
-        const { username, email, password, role } = req.body;
+        const username = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+        const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+        const password = typeof req.body?.password === 'string' ? req.body.password : '';
+        const role = req.body?.role;
 
         if (!username || !email || !password) {
             return res.status(400).json({ message: 'Username, email, and password are required' });
         }
+        if (username.length < 3) {
+            return res.status(400).json({ message: 'Username must be at least 3 characters' });
+        }
+        if (!EMAIL_REGEX.test(email)) {
+            return res.status(400).json({ message: 'Please provide a valid email address' });
+        }
         if (password.length < 6) {
             return res.status(400).json({ message: 'Password must be at least 6 characters' });
+        }
+        if (role !== undefined && role !== 'admin' && role !== 'user') {
+            return res.status(400).json({ message: 'Role must be either "user" or "admin"' });
         }
 
         const existing = await User.findOne({ $or: [{ email }, { username }] });
@@ -67,7 +96,7 @@ router.post('/users', async (req, res) => {
         await user.save();
 
         // Create per-user upload folder
-        const userFolder = path.join(__dirname, '..', 'uploads', userId);
+        const userFolder = resolveSafePath(UPLOADS_ROOT, userId);
         if (!fs.existsSync(userFolder)) {
             fs.mkdirSync(userFolder, { recursive: true });
         }
@@ -82,6 +111,7 @@ router.post('/users', async (req, res) => {
                 role: user.role,
                 createdAt: user.createdAt,
                 imageCount: 0,
+                totalBytes: 0,
             },
         });
     } catch (err) {
@@ -90,10 +120,52 @@ router.post('/users', async (req, res) => {
     }
 });
 
+// ─── PATCH /api/admin/users/:id/role — update a user's role ──────────────────
+router.patch('/users/:id/role', async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(404).json({ message: 'User not found' });
+        }
+        if (req.params.id === String(req.user._id)) {
+            return res.status(400).json({ message: 'You cannot change your own role' });
+        }
+
+        const role = req.body?.role;
+        if (role !== 'admin' && role !== 'user') {
+            return res.status(400).json({ message: 'Role must be either "user" or "admin"' });
+        }
+
+        const user = await User.findById(req.params.id);
+        if (!user) return res.status(404).json({ message: 'User not found' });
+
+        user.role = role;
+        await user.save();
+
+        res.json({
+            message: `Role updated to "${role}"`,
+            user: {
+                _id: user._id,
+                username: user.username,
+                email: user.email,
+                userId: user.userId,
+                role: user.role,
+                createdAt: user.createdAt,
+            },
+        });
+    } catch (err) {
+        console.error('Admin update role error:', err);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
 // ─── PUT /api/admin/users/:id/password — reset a user's password ──────────────
 router.put('/users/:id/password', async (req, res) => {
     try {
-        const { password } = req.body;
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(404).json({ message: 'User not found' });
+        }
+
+        const password = typeof req.body?.password === 'string' ? req.body.password : '';
         if (!password || password.length < 6) {
             return res.status(400).json({ message: 'Password must be at least 6 characters' });
         }
@@ -114,6 +186,10 @@ router.put('/users/:id/password', async (req, res) => {
 // ─── DELETE /api/admin/users/:id — delete user + all their data ───────────────
 router.delete('/users/:id', async (req, res) => {
     try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(404).json({ message: 'User not found' });
+        }
+
         // Prevent self-deletion
         if (req.params.id === String(req.user._id)) {
             return res.status(400).json({ message: 'You cannot delete your own account' });
@@ -129,7 +205,7 @@ router.delete('/users/:id', async (req, res) => {
         await Folder.deleteMany({ userId: user.userId });
 
         // Delete upload folder from disk
-        const userFolder = path.join(__dirname, '..', 'uploads', user.userId);
+        const userFolder = resolveSafePath(UPLOADS_ROOT, String(user.userId));
         if (fs.existsSync(userFolder)) {
             fs.rmSync(userFolder, { recursive: true, force: true });
         }

@@ -13,27 +13,66 @@ export const useExplorerStore = defineStore('explorer', () => {
     const loading = ref(false)
     const error = ref('')
 
-    // All user folders for sidebar tree
+    // All user folders for sidebar tree & move picker
     const allFolders = ref([])
 
     const isEmpty = computed(() => folders.value.length === 0 && images.value.length === 0)
 
-    // Build breadcrumb from folder chain
+    // Build flattened, depth-ordered folder tree for sidebar and move modal
+    const flattenedFolders = computed(() => {
+        const byParent = new Map()
+        for (const f of allFolders.value) {
+            const key = f.parentId ? String(f.parentId) : 'root'
+            if (!byParent.has(key)) byParent.set(key, [])
+            byParent.get(key).push(f)
+        }
+
+        const result = []
+        const visited = new Set()
+
+        function walk(parentKey, depth, parentPath) {
+            const children = byParent.get(parentKey) || []
+            for (const folder of children) {
+                const id = String(folder._id)
+                if (visited.has(id)) continue
+                visited.add(id)
+                const pathLabel = parentPath ? `${parentPath} / ${folder.name}` : folder.name
+                result.push({ ...folder, depth, pathLabel })
+                walk(id, depth + 1, pathLabel)
+            }
+        }
+
+        walk('root', 0, '')
+        return result
+    })
+
+    function buildBreadcrumb(folderId, fallbackName) {
+        if (!folderId) return []
+        const byId = new Map(allFolders.value.map((f) => [String(f._id), f]))
+        const chain = []
+        const seen = new Set()
+        let cursor = byId.get(String(folderId))
+
+        while (cursor && !seen.has(String(cursor._id))) {
+            seen.add(String(cursor._id))
+            chain.unshift({ _id: cursor._id, name: cursor.name })
+            cursor = cursor.parentId ? byId.get(String(cursor.parentId)) : null
+        }
+
+        if (chain.length === 0 && fallbackName) {
+            return [{ _id: folderId, name: fallbackName }]
+        }
+        return chain
+    }
+
+    // Navigate to root (null) or any folder (including deep tree jumps)
     async function navigateTo(folderId, folderName) {
         if (!folderId) {
-            // Go to root
             currentFolderId.value = null
             breadcrumb.value = []
         } else {
-            // Check if already in breadcrumb (going back)
-            const idx = breadcrumb.value.findIndex(b => b._id === folderId)
-            if (idx !== -1) {
-                // Trim to that point
-                breadcrumb.value = breadcrumb.value.slice(0, idx + 1)
-            } else {
-                breadcrumb.value.push({ _id: folderId, name: folderName })
-            }
             currentFolderId.value = folderId
+            breadcrumb.value = buildBreadcrumb(folderId, folderName)
         }
         await fetchContents()
     }
@@ -59,8 +98,11 @@ export const useExplorerStore = defineStore('explorer', () => {
 
     async function fetchAllFolders() {
         try {
-            const res = await api.get('/folders', { params: { parentId: 'null' } })
+            const res = await api.get('/folders/tree')
             allFolders.value = res.data.folders
+            if (currentFolderId.value) {
+                breadcrumb.value = buildBreadcrumb(currentFolderId.value)
+            }
         } catch (err) {
             console.error('Failed to fetch folder tree', err)
         }
@@ -88,7 +130,7 @@ export const useExplorerStore = defineStore('explorer', () => {
     }
 
     // Image actions
-    async function uploadImage(file) {
+    async function uploadImage(file, onProgress) {
         const formData = new FormData()
         formData.append('image', file)
         if (currentFolderId.value) {
@@ -96,6 +138,11 @@ export const useExplorerStore = defineStore('explorer', () => {
         }
         const { data } = await api.post('/images/upload', formData, {
             headers: { 'Content-Type': 'multipart/form-data' },
+            onUploadProgress: (evt) => {
+                if (onProgress && evt.total) {
+                    onProgress(Math.round((evt.loaded * 100) / evt.total))
+                }
+            },
         })
         images.value.unshift(data.image)
         return data.image
@@ -120,8 +167,11 @@ export const useExplorerStore = defineStore('explorer', () => {
     }
 
     async function moveImage(imageId, targetFolderId) {
-        await api.patch(`/images/${imageId}/move`, { folderId: targetFolderId || null })
-        images.value = images.value.filter(i => i._id !== imageId)
+        const normalizedTarget = targetFolderId || null
+        await api.patch(`/images/${imageId}/move`, { folderId: normalizedTarget })
+        if (normalizedTarget !== (currentFolderId.value || null)) {
+            images.value = images.value.filter(i => i._id !== imageId)
+        }
     }
 
     async function deleteImage(imageId) {
@@ -129,10 +179,38 @@ export const useExplorerStore = defineStore('explorer', () => {
         images.value = images.value.filter(i => i._id !== imageId)
     }
 
+    async function bulkMoveImages(imageIds, targetFolderId) {
+        const normalizedTarget = targetFolderId || null
+        const results = await Promise.allSettled(
+            imageIds.map((id) => api.patch(`/images/${id}/move`, { folderId: normalizedTarget }))
+        )
+        const succeeded = new Set()
+        results.forEach((r, idx) => {
+            if (r.status === 'fulfilled') succeeded.add(imageIds[idx])
+        })
+        if (normalizedTarget !== (currentFolderId.value || null)) {
+            images.value = images.value.filter((i) => !succeeded.has(i._id))
+        }
+        return { moved: succeeded.size, failed: imageIds.length - succeeded.size }
+    }
+
+    async function bulkDeleteImages(imageIds) {
+        const results = await Promise.allSettled(
+            imageIds.map((id) => api.delete(`/images/${id}`))
+        )
+        const succeeded = new Set()
+        results.forEach((r, idx) => {
+            if (r.status === 'fulfilled') succeeded.add(imageIds[idx])
+        })
+        images.value = images.value.filter((i) => !succeeded.has(i._id))
+        return { deleted: succeeded.size, failed: imageIds.length - succeeded.size }
+    }
+
     return {
-        currentFolderId, breadcrumb, folders, images, loading, error, allFolders, isEmpty,
+        currentFolderId, breadcrumb, folders, images, loading, error, allFolders, flattenedFolders, isEmpty,
         navigateTo, fetchContents, fetchAllFolders,
         createFolder, renameFolder, deleteFolder,
         uploadImage, renameImage, replaceImage, moveImage, deleteImage,
+        bulkMoveImages, bulkDeleteImages,
     }
 })

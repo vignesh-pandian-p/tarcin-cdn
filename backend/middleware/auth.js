@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
+const User = require('../models/User');
 
-const authMiddleware = (req, res, next) => {
+const authMiddleware = async (req, res, next) => {
     try {
         const authHeader = req.headers.authorization;
         if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -10,12 +11,17 @@ const authMiddleware = (req, res, next) => {
         const token = authHeader.split(' ')[1];
         const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
-        // Expose userId, _id, username, and role on req.user
+        const user = await User.findById(decoded._id).select('userId username role');
+        if (!user) {
+            return res.status(401).json({ message: 'Account no longer exists' });
+        }
+
+        // Expose live userId, _id, username, and role on req.user
         req.user = {
-            userId: decoded.userId,
-            _id: decoded._id,
-            username: decoded.username,
-            role: decoded.role || 'user',
+            userId: user.userId,
+            _id: user._id,
+            username: user.username,
+            role: user.role || 'user',
         };
 
         next();

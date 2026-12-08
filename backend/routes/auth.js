@@ -1,9 +1,6 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const { v4: uuidv4 } = require('uuid');
-const fs = require('fs');
-const path = require('path');
 const User = require('../models/User');
 
 const router = express.Router();
@@ -18,7 +15,8 @@ router.post('/register', (req, res) => {
 // POST /api/auth/login
 router.post('/login', async (req, res) => {
     try {
-        const { email, password } = req.body;
+        const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+        const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
         if (!email || !password) {
             return res.status(400).json({ message: 'Email and password are required' });
@@ -49,6 +47,7 @@ router.post('/login', async (req, res) => {
             message: 'Login successful',
             token,
             user: {
+                _id: user._id,
                 username: user.username,
                 email: user.email,
                 userId: user.userId,
