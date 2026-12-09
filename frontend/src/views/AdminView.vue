@@ -1,59 +1,45 @@
 <template>
   <div class="admin-app">
-    <!-- Top Bar -->
-    <header class="fm-topbar">
-      <div class="fm-topbar-left">
-        <div class="fm-logo">
-          <ImageIcon :size="18" /> TarcinCDN
-        </div>
-        <span class="admin-badge"><Shield :size="12" /> Admin Panel</span>
-      </div>
-      <div class="fm-topbar-right">
-        <button class="admin-back-btn" @click="router.push('/dashboard')">
-          <LayoutGrid :size="13" /> Dashboard
-        </button>
-        <div class="fm-user">
-          <div class="fm-avatar">{{ authStore.user?.username?.[0]?.toUpperCase() }}</div>
-          <span class="fm-username">{{ authStore.user?.username }}</span>
-        </div>
-        <button class="btn-logout-top" @click="handleLogout"><LogOut :size="13" /> Sign Out</button>
-      </div>
-    </header>
+    <AppTopbar
+      badge-text="Admin Panel"
+      :is-admin-view="true"
+      @navigate-home="router.push('/dashboard')"
+      @logout="handleLogout"
+    />
 
-    <!-- Body -->
-    <div class="admin-body">
-      <!-- Stats Bar -->
+    <main class="admin-body">
+      <!-- Stats Bar (5 equal-height cards) -->
       <div class="admin-stats">
         <div class="admin-stat-card">
-          <Users :size="18" class="admin-stat-icon" />
+          <div class="admin-stat-badge"><Users :size="18" /></div>
           <div>
             <div class="admin-stat-value">{{ users.length }}</div>
             <div class="admin-stat-label">Total Users</div>
           </div>
         </div>
         <div class="admin-stat-card">
-          <UserCheck :size="18" class="admin-stat-icon admin-stat-icon--green" />
+          <div class="admin-stat-badge admin-stat-badge--green"><UserCheck :size="18" /></div>
           <div>
             <div class="admin-stat-value">{{ users.filter(u => u.role === 'admin').length }}</div>
             <div class="admin-stat-label">Admins</div>
           </div>
         </div>
         <div class="admin-stat-card">
-          <User :size="18" class="admin-stat-icon admin-stat-icon--blue" />
+          <div class="admin-stat-badge admin-stat-badge--blue"><User :size="18" /></div>
           <div>
             <div class="admin-stat-value">{{ users.filter(u => u.role === 'user').length }}</div>
             <div class="admin-stat-label">Regular Users</div>
           </div>
         </div>
         <div class="admin-stat-card">
-          <ImageIcon :size="18" class="admin-stat-icon admin-stat-icon--amber" />
+          <div class="admin-stat-badge admin-stat-badge--amber"><ImageIcon :size="18" /></div>
           <div>
             <div class="admin-stat-value">{{ totalImages }}</div>
             <div class="admin-stat-label">Total Images</div>
           </div>
         </div>
         <div class="admin-stat-card">
-          <Database :size="18" class="admin-stat-icon admin-stat-icon--blue" />
+          <div class="admin-stat-badge admin-stat-badge--blue"><Database :size="18" /></div>
           <div>
             <div class="admin-stat-value">{{ formatSize(totalStorageBytes) }}</div>
             <div class="admin-stat-label">Total Storage</div>
@@ -65,7 +51,7 @@
       <div class="admin-toolbar">
         <h2 class="admin-title"><Users :size="16" /> User Management</h2>
         <div class="admin-toolbar-actions">
-          <div class="fm-search-wrap" style="min-width:210px">
+          <div class="fm-search-wrap" style="min-width:220px; width:auto">
             <Search :size="14" class="fm-search-icon" />
             <input
               v-model="searchQuery"
@@ -87,7 +73,7 @@
       <!-- User Table -->
       <div class="admin-table-wrap">
         <div v-if="loading" class="admin-loading">
-          <Loader2 :size="22" class="spin" /> Loading users...
+          <Loader2 :size="20" class="spin" /> Loading users...
         </div>
         <div v-else-if="error" class="admin-error"><AlertCircle :size="14" /> {{ error }}</div>
         <table v-else class="fm-table admin-table">
@@ -104,17 +90,17 @@
           </thead>
           <tbody>
             <tr v-if="filteredUsers.length === 0">
-              <td colspan="7" style="text-align:center; padding:24px; color:var(--text-muted)">
+              <td colspan="7" style="text-align:center; padding:28px; color:var(--text-muted)">
                 No matching users found
               </td>
             </tr>
             <tr v-for="u in filteredUsers" :key="u._id" class="fm-table-row">
-              <td class="fm-name-cell">
+              <td class="fm-name-cell" style="cursor:default">
                 <div class="admin-avatar-sm">{{ u.username[0].toUpperCase() }}</div>
                 <span style="font-weight:600">{{ u.username }}</span>
                 <span v-if="u._id === authStore.user?._id" class="admin-you-badge">you</span>
               </td>
-              <td style="color:var(--text-muted); font-size:13px">{{ u.email }}</td>
+              <td style="color:var(--text-muted)">{{ u.email }}</td>
               <td>
                 <select
                   class="admin-role-select"
@@ -130,15 +116,30 @@
               <td>
                 <span class="fm-badge image">{{ u.imageCount }}</span>
               </td>
-              <td style="font-size:12.5px; color:var(--text-secondary)">{{ formatSize(u.totalBytes || 0) }}</td>
+              <td>
+                <div class="admin-storage-cell">
+                  <span style="font-size:12.5px; font-weight:600; color:var(--text-secondary)">
+                    {{ formatSize(u.usedBytes ?? u.totalBytes ?? 0) }} / {{ formatSize(u.quotaBytes || 524288000) }}
+                  </span>
+                  <div class="admin-storage-bar">
+                    <div class="admin-storage-bar-fill" :style="{ width: `${storageSharePct(u.usedBytes ?? u.totalBytes, u.quotaBytes)}%` }"></div>
+                  </div>
+                </div>
+              </td>
               <td style="font-size:12.5px; color:var(--text-muted)">{{ formatDate(u.createdAt) }}</td>
               <td class="fm-actions-cell">
+                <button class="fm-icon-btn" title="Edit Storage Quota" @click="openQuotaModal(u)">
+                  <HardDrive :size="13" />
+                </button>
                 <button class="fm-icon-btn" title="Reset Password" @click="openResetPassword(u)">
                   <KeyRound :size="13" />
                 </button>
-                <button class="fm-icon-btn danger" title="Delete User"
+                <button
+                  class="fm-icon-btn danger"
+                  title="Delete User"
                   :disabled="u._id === authStore.user?._id"
-                  @click="openDeleteUser(u)">
+                  @click="openDeleteUser(u)"
+                >
                   <Trash2 :size="13" />
                 </button>
               </td>
@@ -146,7 +147,7 @@
           </tbody>
         </table>
       </div>
-    </div>
+    </main>
 
     <!-- ===== Create User Modal ===== -->
     <div v-if="modal.createUser" class="fm-modal-overlay" @click.self="closeModals">
@@ -212,6 +213,26 @@
       </div>
     </div>
 
+    <!-- ===== Edit Quota Modal ===== -->
+    <div v-if="modal.editQuota" class="fm-modal-overlay" @click.self="closeModals">
+      <div class="fm-modal">
+        <div class="fm-modal-titlebar"><HardDrive :size="16" /><h3>Storage Quota — {{ modal.targetUser?.username }}</h3></div>
+        <div class="fm-modal-body">
+          <div class="form-group">
+            <label>Quota limit (MB)</label>
+            <input v-model.number="form.quotaMB" type="number" min="10" step="50" class="fm-modal-input" @keyup.enter="submitQuota" autofocus />
+          </div>
+          <p v-if="modal.error" class="fm-modal-error"><AlertCircle :size="13" />{{ modal.error }}</p>
+        </div>
+        <div class="fm-modal-footer">
+          <button class="fm-btn fm-btn-ghost" @click="closeModals">Cancel</button>
+          <button class="fm-btn fm-btn-primary" @click="submitQuota" :disabled="modal.loading">
+            <Loader2 v-if="modal.loading" :size="13" class="spin" /> Save Quota
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- ===== Delete Confirm Modal ===== -->
     <div v-if="modal.deleteUser" class="fm-modal-overlay" @click.self="closeModals">
       <div class="fm-modal">
@@ -239,9 +260,11 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { useToastStore } from '../stores/toast'
+import AppTopbar from '../components/AppTopbar.vue'
+import { formatSize, formatDate } from '../utils/format'
 import api from '../api/axios'
 import {
-  ImageIcon, LogOut, Shield, Users, User, UserCheck, UserPlus, LayoutGrid,
+  ImageIcon, Users, User, UserCheck, UserPlus, HardDrive,
   Loader2, AlertCircle, Trash2, KeyRound, Mail, Lock, Database, Search, X
 } from 'lucide-vue-next'
 
@@ -266,18 +289,24 @@ const filteredUsers = computed(() => {
 const totalImages = computed(() => users.value.reduce((a, u) => a + (u.imageCount || 0), 0))
 const totalStorageBytes = computed(() => users.value.reduce((a, u) => a + (u.totalBytes || 0), 0))
 
+function storageSharePct(usedBytes, quotaBytes) {
+  const quota = quotaBytes || 500 * 1024 * 1024
+  if (!usedBytes) return 0
+  return Math.min(100, Math.max(3, Math.round((usedBytes / quota) * 100)))
+}
+
 const modal = ref({
-  createUser: false, resetPassword: false, deleteUser: false,
+  createUser: false, resetPassword: false, editQuota: false, deleteUser: false,
   targetUser: null, error: '', loading: false,
 })
-const form = ref({ username: '', email: '', password: '', role: 'user', newPassword: '' })
+const form = ref({ username: '', email: '', password: '', role: 'user', newPassword: '', quotaMB: 500 })
 
 function closeModals() {
   Object.assign(modal.value, {
-    createUser: false, resetPassword: false, deleteUser: false,
+    createUser: false, resetPassword: false, editQuota: false, deleteUser: false,
     targetUser: null, error: '', loading: false,
   })
-  form.value = { username: '', email: '', password: '', role: 'user', newPassword: '' }
+  form.value = { username: '', email: '', password: '', role: 'user', newPassword: '', quotaMB: 500 }
 }
 
 async function fetchUsers() {
@@ -345,6 +374,30 @@ async function submitResetPassword() {
   }
 }
 
+function openQuotaModal(u) {
+  closeModals()
+  modal.value.editQuota = true
+  modal.value.targetUser = u
+  form.value.quotaMB = Math.round((u.quotaBytes || 500 * 1024 * 1024) / (1024 * 1024))
+}
+async function submitQuota() {
+  const mb = Number(form.value.quotaMB)
+  if (!Number.isFinite(mb) || mb < 10) {
+    modal.value.error = 'Quota must be at least 10 MB'; return
+  }
+  modal.value.loading = true; modal.value.error = ''
+  try {
+    const quotaBytes = Math.round(mb * 1024 * 1024)
+    await api.patch(`/admin/users/${modal.value.targetUser._id}/quota`, { quotaBytes })
+    modal.value.targetUser.quotaBytes = quotaBytes
+    toastStore.success(`Quota updated for "${modal.value.targetUser.username}"`)
+    closeModals()
+  } catch (err) {
+    modal.value.error = err.response?.data?.message || 'Failed to update quota'
+    modal.value.loading = false
+  }
+}
+
 function openDeleteUser(u) { closeModals(); modal.value.deleteUser = true; modal.value.targetUser = u }
 async function submitDeleteUser() {
   modal.value.loading = true; modal.value.error = ''
@@ -360,17 +413,6 @@ async function submitDeleteUser() {
   }
 }
 
-function formatSize(bytes) {
-  if (!bytes || bytes < 1024) return `${bytes || 0} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(2)} MB`
-  return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`
-}
-
-function formatDate(d) {
-  if (!d) return '—'
-  return new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
-}
 function handleLogout() { authStore.logout(); router.push('/login') }
 
 function onKeyDown(e) {

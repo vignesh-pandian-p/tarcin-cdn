@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import api from '../api/axios'
+import { useAuthStore } from './auth'
 
 export const useExplorerStore = defineStore('explorer', () => {
     // Current location
@@ -15,8 +16,10 @@ export const useExplorerStore = defineStore('explorer', () => {
 
     // All user folders for sidebar tree & move picker
     const allFolders = ref([])
+    const foldersLoaded = ref(false)
 
     const isEmpty = computed(() => folders.value.length === 0 && images.value.length === 0)
+    const hasFolder = (folderId) => allFolders.value.some((f) => String(f._id) === String(folderId))
 
     // Build flattened, depth-ordered folder tree for sidebar and move modal
     const flattenedFolders = computed(() => {
@@ -100,6 +103,7 @@ export const useExplorerStore = defineStore('explorer', () => {
         try {
             const res = await api.get('/folders/tree')
             allFolders.value = res.data.folders
+            foldersLoaded.value = true
             if (currentFolderId.value) {
                 breadcrumb.value = buildBreadcrumb(currentFolderId.value)
             }
@@ -124,8 +128,9 @@ export const useExplorerStore = defineStore('explorer', () => {
     }
 
     async function deleteFolder(folderId) {
-        await api.delete(`/folders/${folderId}`)
+        const { data } = await api.delete(`/folders/${folderId}`)
         folders.value = folders.value.filter(f => f._id !== folderId)
+        if (data?.quota) useAuthStore().updateQuota(data.quota)
         await fetchAllFolders()
     }
 
@@ -145,6 +150,7 @@ export const useExplorerStore = defineStore('explorer', () => {
             },
         })
         images.value.unshift(data.image)
+        if (data?.quota) useAuthStore().updateQuota(data.quota)
         return data.image
     }
 
@@ -163,6 +169,7 @@ export const useExplorerStore = defineStore('explorer', () => {
         })
         const idx = images.value.findIndex(i => i._id === imageId)
         if (idx !== -1) images.value[idx] = { ...images.value[idx], ...data.image }
+        if (data?.quota) useAuthStore().updateQuota(data.quota)
         return data.image
     }
 
@@ -175,8 +182,9 @@ export const useExplorerStore = defineStore('explorer', () => {
     }
 
     async function deleteImage(imageId) {
-        await api.delete(`/images/${imageId}`)
+        const { data } = await api.delete(`/images/${imageId}`)
         images.value = images.value.filter(i => i._id !== imageId)
+        if (data?.quota) useAuthStore().updateQuota(data.quota)
     }
 
     async function bulkMoveImages(imageIds, targetFolderId) {
@@ -203,12 +211,14 @@ export const useExplorerStore = defineStore('explorer', () => {
             if (r.status === 'fulfilled') succeeded.add(imageIds[idx])
         })
         images.value = images.value.filter((i) => !succeeded.has(i._id))
+        const lastFulfilled = [...results].reverse().find((r) => r.status === 'fulfilled' && r.value?.data?.quota)
+        if (lastFulfilled) useAuthStore().updateQuota(lastFulfilled.value.data.quota)
         return { deleted: succeeded.size, failed: imageIds.length - succeeded.size }
     }
 
     return {
-        currentFolderId, breadcrumb, folders, images, loading, error, allFolders, flattenedFolders, isEmpty,
-        navigateTo, fetchContents, fetchAllFolders,
+        currentFolderId, breadcrumb, folders, images, loading, error, allFolders, foldersLoaded, flattenedFolders, isEmpty,
+        hasFolder, navigateTo, fetchContents, fetchAllFolders,
         createFolder, renameFolder, deleteFolder,
         uploadImage, renameImage, replaceImage, moveImage, deleteImage,
         bulkMoveImages, bulkDeleteImages,

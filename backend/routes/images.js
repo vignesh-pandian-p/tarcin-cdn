@@ -7,12 +7,15 @@ const { v4: uuidv4 } = require('uuid');
 const authMiddleware = require('../middleware/auth');
 const Image = require('../models/Image');
 const Folder = require('../models/Folder');
+const AssetVersion = require('../models/AssetVersion');
 const {
     ALLOWED_IMAGE_TYPES,
     resolveSafePath,
     matchesMagicBytes,
     sanitizeSvgFile,
 } = require('../utils/fileSecurity');
+const { reserveUserQuota, releaseUserQuota } = require('../utils/quotaHelper');
+const { hardDeleteImageDoc, releaseQuotaSafely } = require('../utils/trashHelper');
 
 const router = express.Router();
 
@@ -23,6 +26,44 @@ function getUserUploadDir(userId) {
     const userFolder = resolveSafePath(UPLOADS_ROOT, String(userId));
     if (!fs.existsSync(userFolder)) fs.mkdirSync(userFolder, { recursive: true });
     return userFolder;
+}
+
+function getUserVersionsDir(userId) {
+    const verDir = resolveSafePath(getUserUploadDir(userId), '.versions');
+    if (!fs.existsSync(verDir)) fs.mkdirSync(verDir, { recursive: true });
+    return verDir;
+}
+
+async function archiveLiveAssetAsVersion(existingImage, note = '') {
+    const livePath = resolveSafePath(getUserUploadDir(existingImage.userId), existingImage.filename);
+    if (!fs.existsSync(livePath)) return null;
+
+    const latest = await AssetVersion.findOne({ assetId: existingImage._id })
+        .sort({ versionNumber: -1 })
+        .select('versionNumber')
+        .lean();
+    const nextVersion = (latest?.versionNumber || 0) + 1;
+    const ext = path.extname(existingImage.filename || '');
+    const verFilename = `${existingImage._id}-v${nextVersion}-${uuidv4().slice(0, 8)}${ext}`;
+    const verPath = resolveSafePath(getUserVersionsDir(existingImage.userId), verFilename);
+
+    await fs.promises.copyFile(livePath, verPath);
+
+    try {
+        return await AssetVersion.create({
+            assetId: existingImage._id,
+            userId: existingImage.userId,
+            versionNumber: nextVersion,
+            filename: verFilename,
+            originalName: existingImage.originalName,
+            mimeType: existingImage.mimeType,
+            size: existingImage.size,
+            note,
+        });
+    } catch (err) {
+        await unlinkIfExists(verPath);
+        throw err;
+    }
 }
 
 // Dynamic storage per user
@@ -125,7 +166,7 @@ async function resolveOwnedFolderId(rawFolderId, userId) {
     if (!mongoose.Types.ObjectId.isValid(rawFolderId)) {
         return { status: 400, message: 'Invalid folderId' };
     }
-    const folder = await Folder.findOne({ _id: rawFolderId, userId }).select('_id');
+    const folder = await Folder.findOne({ _id: rawFolderId, userId, isTrashed: { $ne: true } }).select('_id');
     if (!folder) {
         return { status: 404, message: 'Target folder not found' };
     }
@@ -169,7 +210,7 @@ async function loadTargetImage(req, res, next) {
         return res.status(404).json({ message: 'Image not found' });
     }
     try {
-        const image = await Image.findOne({ _id: req.params.id, userId: req.user.userId });
+        const image = await Image.findOne({ _id: req.params.id, userId: req.user.userId, isTrashed: { $ne: true } });
         if (!image) return res.status(404).json({ message: 'Image not found' });
         req.existingImage = image;
         next();
@@ -196,6 +237,14 @@ router.post('/upload', authMiddleware, uploadMiddleware, async (req, res) => {
             return res.status(400).json({ message: verified.message });
         }
 
+        const quotaResult = await reserveUserQuota(req.user.userId, verified.size);
+        if (!quotaResult.ok) {
+            return res.status(413).json({
+                message: 'Storage quota exceeded. Delete unused files or ask an admin to increase your quota.',
+                quota: { usedBytes: quotaResult.usedBytes, quotaBytes: quotaResult.quotaBytes },
+            });
+        }
+
         const cdnUrl = `${process.env.CDN_BASE_URL}/${req.user.userId}/${req.file.filename}`;
 
         const image = new Image({
@@ -207,7 +256,12 @@ router.post('/upload', authMiddleware, uploadMiddleware, async (req, res) => {
             cdnUrl,
             folderId: folderCheck.folderId,
         });
-        await image.save();
+        try {
+            await image.save();
+        } catch (saveErr) {
+            await releaseUserQuota(req.user.userId, verified.size).catch(() => {});
+            throw saveErr;
+        }
         saved = true;
 
         res.status(201).json({
@@ -223,6 +277,10 @@ router.post('/upload', authMiddleware, uploadMiddleware, async (req, res) => {
                 createdAt: image.createdAt,
                 updatedAt: image.updatedAt,
             },
+            quota: {
+                usedBytes: quotaResult.usedBytes,
+                quotaBytes: quotaResult.quotaBytes,
+            },
         });
     } catch (err) {
         console.error('Upload error:', err);
@@ -231,6 +289,25 @@ router.post('/upload', authMiddleware, uploadMiddleware, async (req, res) => {
         if (!saved) {
             await unlinkIfExists(uploadedPath);
         }
+    }
+});
+
+// GET /api/images/public/:id — Public share metadata for non-trashed images
+router.get('/public/:id', async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(404).json({ message: 'Image not found' });
+        }
+        const image = await Image.findOne({
+            _id: req.params.id,
+            isTrashed: { $ne: true },
+        }).select('_id originalName mimeType size cdnUrl createdAt updatedAt');
+
+        if (!image) return res.status(404).json({ message: 'Image not found' });
+        res.json({ image });
+    } catch (err) {
+        console.error('Public image lookup error:', err);
+        res.status(500).json({ message: 'Server error' });
     }
 });
 
@@ -246,6 +323,7 @@ router.get('/', authMiddleware, async (req, res) => {
         const filter = {
             userId: req.user.userId,
             folderId: isRoot ? null : rawFolderId,
+            isTrashed: { $ne: true },
         };
         const images = await Image.find(filter).sort({ createdAt: -1 });
         res.json({ images });
@@ -255,7 +333,7 @@ router.get('/', authMiddleware, async (req, res) => {
     }
 });
 
-// PUT /api/images/:id/replace — Replace image asset in-place (keeps exact same cdnUrl, enforces strict file type match)
+// PUT /api/images/:id/replace — Replace image asset in-place (keeps exact same cdnUrl, archives previous version)
 router.put('/:id/replace', authMiddleware, loadTargetImage, replaceUploadMiddleware, async (req, res) => {
     const tempPath = req.file?.path;
     try {
@@ -269,7 +347,24 @@ router.put('/:id/replace', authMiddleware, loadTargetImage, replaceUploadMiddlew
             return res.status(400).json({ message: verified.message });
         }
 
+        // Archive keeps previous file on disk, so replacement needs quota for the incoming file size
         const targetPath = resolveSafePath(getUserUploadDir(existingImage.userId), existingImage.filename);
+        const liveExists = fs.existsSync(targetPath);
+        const requiredDelta = liveExists ? verified.size : Math.max(0, verified.size - (existingImage.size || 0));
+        let quotaInfo = null;
+
+        if (requiredDelta > 0) {
+            const quotaResult = await reserveUserQuota(existingImage.userId, requiredDelta);
+            if (!quotaResult.ok) {
+                return res.status(413).json({
+                    message: 'Storage quota exceeded. Delete unused files or old versions to free space.',
+                    quota: { usedBytes: quotaResult.usedBytes, quotaBytes: quotaResult.quotaBytes },
+                });
+            }
+            quotaInfo = { usedBytes: quotaResult.usedBytes, quotaBytes: quotaResult.quotaBytes };
+        }
+
+        await archiveLiveAssetAsVersion(existingImage, 'Replaced via dashboard');
         await fs.promises.rename(tempPath, targetPath);
 
         const keepOriginalName = req.body.keepOriginalName !== 'false';
@@ -279,15 +374,101 @@ router.put('/:id/replace', authMiddleware, loadTargetImage, replaceUploadMiddlew
         existingImage.size = verified.size;
         await existingImage.save();
 
+        if (!quotaInfo) {
+            quotaInfo = await releaseUserQuota(existingImage.userId, 0);
+        }
+
         res.json({
             message: 'Image replaced successfully',
             image: existingImage,
+            quota: quotaInfo,
         });
     } catch (err) {
         console.error('Replace image error:', err);
         res.status(500).json({ message: err.message || 'Replace failed' });
     } finally {
         await unlinkIfExists(tempPath);
+    }
+});
+
+// GET /api/images/:id/versions — List archived versions for an image
+router.get('/:id/versions', authMiddleware, loadTargetImage, async (req, res) => {
+    try {
+        const versions = await AssetVersion.find({
+            assetId: req.existingImage._id,
+            userId: req.user.userId,
+        }).sort({ versionNumber: -1 });
+        res.json({ versions });
+    } catch (err) {
+        console.error('List versions error:', err);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
+// POST /api/images/:id/versions/:versionId/restore — Restore an archived version to live URL
+router.post('/:id/versions/:versionId/restore', authMiddleware, loadTargetImage, async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.versionId)) {
+            return res.status(404).json({ message: 'Version not found' });
+        }
+
+        const existingImage = req.existingImage;
+        const ver = await AssetVersion.findOne({
+            _id: req.params.versionId,
+            assetId: existingImage._id,
+            userId: req.user.userId,
+        });
+        if (!ver) return res.status(404).json({ message: 'Version not found' });
+
+        const verPath = resolveSafePath(getUserVersionsDir(existingImage.userId), ver.filename);
+        if (!fs.existsSync(verPath)) {
+            return res.status(404).json({ message: 'Archived version file missing on disk' });
+        }
+
+        // Archive current live file, then swap the restored version into place (net quota change = 0)
+        await archiveLiveAssetAsVersion(existingImage, `Archived before restoring v${ver.versionNumber}`);
+        const livePath = resolveSafePath(getUserUploadDir(existingImage.userId), existingImage.filename);
+        await fs.promises.rename(verPath, livePath);
+
+        existingImage.size = ver.size;
+        existingImage.originalName = ver.originalName;
+        await existingImage.save();
+
+        await AssetVersion.deleteOne({ _id: ver._id });
+
+        res.json({
+            message: `Restored version v${ver.versionNumber}`,
+            image: existingImage,
+        });
+    } catch (err) {
+        console.error('Restore version error:', err);
+        res.status(500).json({ message: 'Failed to restore version' });
+    }
+});
+
+// DELETE /api/images/:id/versions/:versionId — Delete an archived version and free its quota
+router.delete('/:id/versions/:versionId', authMiddleware, loadTargetImage, async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.versionId)) {
+            return res.status(404).json({ message: 'Version not found' });
+        }
+
+        const ver = await AssetVersion.findOne({
+            _id: req.params.versionId,
+            assetId: req.existingImage._id,
+            userId: req.user.userId,
+        });
+        if (!ver) return res.status(404).json({ message: 'Version not found' });
+
+        const verPath = resolveSafePath(getUserVersionsDir(req.existingImage.userId), ver.filename);
+        await unlinkIfExists(verPath);
+        await AssetVersion.deleteOne({ _id: ver._id });
+
+        const quota = await releaseQuotaSafely(req.user.userId, ver.size || 0);
+        res.json({ message: `Removed version v${ver.versionNumber}`, quota });
+    } catch (err) {
+        console.error('Delete version error:', err);
+        res.status(500).json({ message: 'Failed to delete version' });
     }
 });
 
@@ -302,7 +483,7 @@ router.patch('/:id', authMiddleware, async (req, res) => {
             return res.status(400).json({ message: 'Image name is required' });
         }
 
-        const image = await Image.findOne({ _id: req.params.id, userId: req.user.userId });
+        const image = await Image.findOne({ _id: req.params.id, userId: req.user.userId, isTrashed: { $ne: true } });
         if (!image) return res.status(404).json({ message: 'Image not found' });
 
         image.originalName = String(originalName).trim();
@@ -322,7 +503,7 @@ router.patch('/:id/move', authMiddleware, async (req, res) => {
             return res.status(404).json({ message: 'Image not found' });
         }
 
-        const image = await Image.findOne({ _id: req.params.id, userId: req.user.userId });
+        const image = await Image.findOne({ _id: req.params.id, userId: req.user.userId, isTrashed: { $ne: true } });
         if (!image) return res.status(404).json({ message: 'Image not found' });
 
         const folderCheck = await resolveOwnedFolderId(req.body.folderId, req.user.userId);
@@ -340,7 +521,7 @@ router.patch('/:id/move', authMiddleware, async (req, res) => {
     }
 });
 
-// DELETE /api/images/:id
+// DELETE /api/images/:id — soft delete to Trash by default (?permanent=true for immediate purge)
 router.delete('/:id', authMiddleware, async (req, res) => {
     try {
         if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
@@ -350,11 +531,18 @@ router.delete('/:id', authMiddleware, async (req, res) => {
         const image = await Image.findOne({ _id: req.params.id, userId: req.user.userId });
         if (!image) return res.status(404).json({ message: 'Image not found' });
 
-        const filePath = resolveSafePath(UPLOADS_ROOT, String(image.userId), String(image.filename));
-        await unlinkIfExists(filePath);
+        if (req.query.permanent === 'true') {
+            const freedBytes = await hardDeleteImageDoc(image);
+            const quota = await releaseQuotaSafely(image.userId, freedBytes);
+            return res.json({ message: 'Image permanently deleted', quota });
+        }
 
-        await Image.deleteOne({ _id: req.params.id });
-        res.json({ message: 'Image deleted successfully' });
+        if (!image.isTrashed) {
+            image.isTrashed = true;
+            image.trashedAt = new Date();
+            await image.save();
+        }
+        res.json({ message: 'Image moved to Trash' });
     } catch (err) {
         console.error('Delete error:', err);
         res.status(500).json({ message: 'Server error' });

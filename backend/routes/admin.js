@@ -7,9 +7,11 @@ const path = require('path');
 const User = require('../models/User');
 const Image = require('../models/Image');
 const Folder = require('../models/Folder');
+const AssetVersion = require('../models/AssetVersion');
 const authMiddleware = require('../middleware/auth');
 const adminMiddleware = require('../middleware/admin');
 const { resolveSafePath } = require('../utils/fileSecurity');
+const { DEFAULT_QUOTA_BYTES } = require('../utils/quotaHelper');
 
 const router = express.Router();
 const UPLOADS_ROOT = path.resolve(__dirname, '..', 'uploads');
@@ -49,6 +51,8 @@ router.get('/users', async (req, res) => {
                 createdAt: u.createdAt,
                 imageCount: stats.imageCount,
                 totalBytes: stats.totalBytes,
+                usedBytes: u.usedBytes ?? stats.totalBytes,
+                quotaBytes: u.quotaBytes || DEFAULT_QUOTA_BYTES,
             };
         });
 
@@ -112,10 +116,44 @@ router.post('/users', async (req, res) => {
                 createdAt: user.createdAt,
                 imageCount: 0,
                 totalBytes: 0,
+                usedBytes: 0,
+                quotaBytes: user.quotaBytes || DEFAULT_QUOTA_BYTES,
             },
         });
     } catch (err) {
         console.error('Admin create user error:', err);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
+// ─── PATCH /api/admin/users/:id/quota — update a user's storage quota ─────────
+router.patch('/users/:id/quota', async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(404).json({ message: 'User not found' });
+        }
+
+        const quotaBytes = Number(req.body?.quotaBytes);
+        const MIN_QUOTA = 10 * 1024 * 1024; // 10 MB minimum
+        if (!Number.isFinite(quotaBytes) || quotaBytes < MIN_QUOTA) {
+            return res.status(400).json({ message: 'Quota must be at least 10 MB' });
+        }
+
+        const user = await User.findById(req.params.id);
+        if (!user) return res.status(404).json({ message: 'User not found' });
+
+        user.quotaBytes = Math.round(quotaBytes);
+        await user.save();
+
+        res.json({
+            message: 'Storage quota updated',
+            user: {
+                _id: user._id,
+                quotaBytes: user.quotaBytes,
+            },
+        });
+    } catch (err) {
+        console.error('Admin update quota error:', err);
         res.status(500).json({ message: 'Server error' });
     }
 });
@@ -198,10 +236,9 @@ router.delete('/users/:id', async (req, res) => {
         const user = await User.findById(req.params.id);
         if (!user) return res.status(404).json({ message: 'User not found' });
 
-        // Delete all images from DB
+        // Delete all images, versions, and folders from DB
         await Image.deleteMany({ userId: user.userId });
-
-        // Delete all folders from DB
+        await AssetVersion.deleteMany({ userId: user.userId });
         await Folder.deleteMany({ userId: user.userId });
 
         // Delete upload folder from disk

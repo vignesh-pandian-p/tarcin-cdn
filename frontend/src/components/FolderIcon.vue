@@ -1,57 +1,22 @@
 <template>
-  <svg :width="size" :height="size" viewBox="0 0 48 40" fill="none" xmlns="http://www.w3.org/2000/svg">
-    <defs>
-      <linearGradient id="folderBack" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#FFB300"/>
-        <stop offset="100%" stop-color="#F57F17"/>
-      </linearGradient>
-      <linearGradient id="folderFront" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#FFD740"/>
-        <stop offset="40%" stop-color="#FFCA28"/>
-        <stop offset="100%" stop-color="#F9A825"/>
-      </linearGradient>
-      <linearGradient id="folderHighlight" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="rgba(255,255,255,0.35)"/>
-        <stop offset="100%" stop-color="rgba(255,255,255,0)"/>
-      </linearGradient>
-      <filter id="folderShadow" x="-10%" y="-10%" width="120%" height="130%">
-        <feDropShadow dx="0" dy="2" stdDeviation="1.5" flood-color="rgba(0,0,0,0.22)"/>
-      </filter>
-    </defs>
-
-    <!-- Folder back / body -->
+  <svg :width="size" :height="size" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <path
-      d="M2 10 C2 8.9 2.9 8 4 8 L18 8 C18 8 19.5 8 20.5 10 L22 13 L44 13 C45.1 13 46 13.9 46 15 L46 36 C46 37.1 45.1 38 44 38 L4 38 C2.9 38 2 37.1 2 36 Z"
-      fill="url(#folderBack)"
-      filter="url(#folderShadow)"
+      d="M3 6.5C3 5.12 4.12 4 5.5 4H9.38C10.04 4 10.67 4.26 11.14 4.73L12.41 6H18.5C19.88 6 21 7.12 21 8.5V17.5C21 18.88 19.88 20 18.5 20H5.5C4.12 20 3 18.88 3 17.5V6.5Z"
+      fill="#DBEAFE"
+      stroke="#2563EB"
+      stroke-width="1.6"
+      stroke-linejoin="round"
     />
-
-    <!-- Tab (top of folder) -->
     <path
-      d="M4 8 C4 6.9 4.9 6 6 6 L19 6 C20.1 6 21 6.9 21 8 L21 10 L2 10 L2 9 C2 8.4 2.9 8 4 8 Z"
-      fill="#FFB300"
+      d="M3 9.5H21"
+      stroke="#93C5FD"
+      stroke-width="1.2"
     />
-
-    <!-- Folder front face -->
-    <path
-      d="M2 15 L46 15 L46 36 C46 37.1 45.1 38 44 38 L4 38 C2.9 38 2 37.1 2 36 Z"
-      fill="url(#folderFront)"
-    />
-
-    <!-- Highlight shine on front -->
-    <path
-      d="M3 15 L47 15 L46 22 C46 22 35 19 24 19.5 C13 20 2 22 2 22 Z"
-      fill="url(#folderHighlight)"
-      opacity="0.6"
-    />
-
-    <!-- Inner shadow at top of front face -->
-    <line x1="2" y1="15.5" x2="46" y2="15.5" stroke="rgba(0,0,0,0.1)" stroke-width="1"/>
   </svg>
 </template>
 
 <script setup>
 defineProps({
-  size: { type: Number, default: 48 }
+  size: { type: Number, default: 22 }
 })
 </script>

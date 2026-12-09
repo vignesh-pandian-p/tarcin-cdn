@@ -13,10 +13,21 @@ const routes = [
         meta: { requiresGuest: true },
     },
     {
-        path: '/dashboard',
+        path: '/dashboard/:folderId?',
         name: 'Dashboard',
         component: () => import('../views/DashboardView.vue'),
         meta: { requiresAuth: true },
+    },
+    {
+        path: '/trash',
+        name: 'Trash',
+        component: () => import('../views/TrashView.vue'),
+        meta: { requiresAuth: true },
+    },
+    {
+        path: '/view/:id',
+        name: 'ViewAsset',
+        component: () => import('../views/ViewAssetView.vue'),
     },
     {
         path: '/admin',
@@ -31,14 +42,22 @@ const router = createRouter({
     routes,
 })
 
+function isSafeRedirect(target) {
+    return typeof target === 'string' && target.startsWith('/') && !target.startsWith('//')
+}
+
 router.beforeEach((to) => {
     const authStore = useAuthStore()
 
     if (to.meta.requiresAuth && !authStore.isLoggedIn) {
-        return '/login'
+        return {
+            path: '/login',
+            query: to.fullPath && to.fullPath !== '/dashboard' ? { redirect: to.fullPath } : undefined,
+        }
     }
     if (to.meta.requiresGuest && authStore.isLoggedIn) {
-        return '/dashboard'
+        const redirectTarget = to.query?.redirect
+        return isSafeRedirect(redirectTarget) ? redirectTarget : '/dashboard'
     }
     if (to.meta.requiresAdmin && !authStore.isAdmin) {
         return '/dashboard'

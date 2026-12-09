@@ -1,160 +1,128 @@
 <template>
   <div class="fm-app">
-    <!-- ===== Top Bar ===== -->
-    <header class="fm-topbar">
-      <div class="fm-topbar-left">
-        <button class="fm-mobile-menu-btn" @click="mobileSidebarOpen = !mobileSidebarOpen" aria-label="Toggle folder navigation">
-          <Menu :size="17" />
-        </button>
-        <div class="fm-logo">
-          <ImageIcon :size="18" /> TarcinCDN
-        </div>
-      </div>
-      <div class="fm-topbar-right">
-        <button v-if="authStore.isAdmin" class="admin-panel-btn" @click="router.push('/admin')">
-          <Shield :size="13" /> Admin Panel
-        </button>
-        <div class="fm-user">
-          <div class="fm-avatar">{{ authStore.user?.username?.[0]?.toUpperCase() }}</div>
-          <span class="fm-username">{{ authStore.user?.username }}</span>
-        </div>
-        <button class="btn-logout-top" @click="handleLogout"><LogOut :size="13" /> Sign Out</button>
-      </div>
-    </header>
-
-    <!-- ===== Ribbon ===== -->
-    <div class="fm-ribbon">
-      <div class="fm-ribbon-group">
-        <button class="fm-ribbon-btn" @click="openNewFolder">
-          <FolderPlus :size="20" /><span>New Folder</span>
-        </button>
-        <button class="fm-ribbon-btn" @click="triggerUpload">
-          <Upload :size="20" /><span>Upload</span>
-        </button>
-      </div>
-
-      <!-- View modes -->
-      <div class="fm-ribbon-group">
-        <button class="fm-ribbon-btn" :class="{ active: viewMode === 'very-big' }" @click="viewMode = 'very-big'" title="Very Big Icons">
-          <LayoutDashboard :size="20" /><span>Very Big</span>
-        </button>
-        <button class="fm-ribbon-btn" :class="{ active: viewMode === 'extra-large' }" @click="viewMode = 'extra-large'" title="Extra Large Icons">
-          <LayoutGrid :size="20" /><span>Large</span>
-        </button>
-        <button class="fm-ribbon-btn" :class="{ active: viewMode === 'medium' }" @click="viewMode = 'medium'" title="Medium Icons">
-          <Grid2x2 :size="20" /><span>Medium</span>
-        </button>
-        <button class="fm-ribbon-btn" :class="{ active: viewMode === 'small' }" @click="viewMode = 'small'" title="Small Icons">
-          <Grid3x3 :size="20" /><span>Small</span>
-        </button>
-        <button class="fm-ribbon-btn" :class="{ active: viewMode === 'list' }" @click="viewMode = 'list'" title="List">
-          <AlignLeft :size="20" /><span>List</span>
-        </button>
-        <button class="fm-ribbon-btn" :class="{ active: viewMode === 'details' }" @click="viewMode = 'details'" title="Details">
-          <Table2 :size="20" /><span>Details</span>
-        </button>
-      </div>
-
-      <!-- Sort -->
-      <div class="fm-ribbon-group">
-        <div class="fm-sort-wrap">
-          <ArrowUpDown :size="14" class="fm-sort-icon" />
-          <select v-model="sortBy" class="fm-sort-select" aria-label="Sort items by">
-            <option value="name">Name</option>
-            <option value="date">Date Modified</option>
-            <option value="size">Size</option>
-            <option value="type">Type</option>
-          </select>
-          <button class="fm-sort-dir-btn" @click="toggleSortDir" :title="sortDir === 'asc' ? 'Ascending' : 'Descending'">
-            <ArrowUp v-if="sortDir === 'asc'" :size="14" />
-            <ArrowDown v-else :size="14" />
-          </button>
-        </div>
-      </div>
-
-      <!-- Select all toggle -->
-      <div v-if="sortedImages.length > 0" class="fm-ribbon-group">
-        <button class="fm-ribbon-btn" :class="{ active: allImagesSelected }" @click="toggleSelectAll" title="Select or clear all images">
-          <CheckSquare :size="20" /><span>{{ allImagesSelected ? 'Deselect' : 'Select All' }}</span>
-        </button>
-      </div>
-    </div>
+    <AppTopbar
+      :show-menu-toggle="true"
+      :show-search="true"
+      :show-tokens="true"
+      v-model:search="searchQuery"
+      search-placeholder="Search folders & assets..."
+      @toggle-menu="mobileSidebarOpen = !mobileSidebarOpen"
+      @navigate-home="goToFolder(null)"
+      @navigate-admin="router.push('/admin')"
+      @open-tokens="tokensModalOpen = true"
+      @logout="handleLogout"
+    />
 
     <div class="fm-body">
-      <div v-if="mobileSidebarOpen" class="fm-sidebar-backdrop" @click="mobileSidebarOpen = false"></div>
+      <FolderSidebar
+        :open="mobileSidebarOpen"
+        :folders="explorerStore.flattenedFolders"
+        :current-folder-id="explorerStore.currentFolderId"
+        :item-count="explorerStore.images.length + explorerStore.folders.length"
+        :total-folders="explorerStore.allFolders.length"
+        :total-size-label="totalSizeLabel"
+        :used-bytes="authStore.user?.usedBytes || 0"
+        :quota-bytes="authStore.user?.quotaBytes || 524288000"
+        :trash-count="trashStore.count"
+        @close="mobileSidebarOpen = false"
+        @upload="triggerUpload"
+        @new-folder="openNewFolder"
+        @select-folder="goToFolder"
+        @open-trash="router.push('/trash')"
+      />
 
-      <!-- ===== Sidebar ===== -->
-      <aside class="fm-sidebar" :class="{ open: mobileSidebarOpen }">
-        <div class="fm-sidebar-section">
-          <span class="fm-sidebar-label">Navigation</span>
-          <button class="fm-tree-item" :class="{ active: !explorerStore.currentFolderId }" @click="goToFolder(null, null)">
-            <HardDrive :size="16" /> Root
-          </button>
-          <button
-            v-for="f in explorerStore.flattenedFolders"
-            :key="f._id"
-            class="fm-tree-item indent"
-            :style="{ paddingLeft: `${20 + f.depth * 14}px` }"
-            :class="{ active: explorerStore.currentFolderId === f._id }"
-            @click="goToFolder(f._id, f.name)"
-          >
-            <FolderOpen v-if="explorerStore.currentFolderId === f._id" :size="15" />
-            <Folder v-else :size="15" />
-            {{ f.name }}
-          </button>
-        </div>
-        <div class="fm-sidebar-divider"></div>
-        <div class="fm-sidebar-section">
-          <span class="fm-sidebar-label">Current Folder</span>
-          <div class="fm-stat"><ImageIcon :size="13" /> {{ explorerStore.images.length + explorerStore.folders.length }} items</div>
-          <div class="fm-stat"><FolderOpen :size="13" /> {{ explorerStore.allFolders.length }} total folders</div>
-          <div class="fm-stat"><Database :size="13" /> {{ totalSizeMB }}</div>
-        </div>
-      </aside>
-
-      <!-- ===== Main ===== -->
+      <!-- ===== Main Workspace ===== -->
       <main class="fm-main">
-        <!-- Address Bar -->
-        <div class="fm-addressbar">
-          <nav class="fm-breadcrumb" aria-label="Breadcrumb">
-            <ChevronRight :size="13" class="fm-crumb-sep" style="opacity:0.3" />
-            <button class="fm-crumb" :class="{ active: !explorerStore.currentFolderId }" @click="goToFolder(null, null)">
-              <HardDrive :size="12" /> Root
-            </button>
-            <template v-for="(crumb, i) in explorerStore.breadcrumb" :key="crumb._id">
-              <ChevronRight :size="13" class="fm-crumb-sep" />
-              <button class="fm-crumb" :class="{ active: i === explorerStore.breadcrumb.length - 1 }" @click="goToFolder(crumb._id, crumb.name)">
-                {{ crumb.name }}
+        <!-- Unified Workspace Toolbar -->
+        <div class="fm-workspace-bar">
+          <div class="fm-workspace-left">
+            <nav class="fm-breadcrumb" aria-label="Breadcrumb">
+              <button class="fm-crumb" :class="{ active: !explorerStore.currentFolderId }" @click="goToFolder(null)">
+                <HardDrive :size="14" /> Root
               </button>
-            </template>
-          </nav>
-        </div>
+              <template v-for="(crumb, i) in explorerStore.breadcrumb" :key="crumb._id">
+                <ChevronRight :size="14" class="fm-crumb-sep" />
+                <button
+                  class="fm-crumb"
+                  :class="{ active: i === explorerStore.breadcrumb.length - 1 }"
+                  @click="goToFolder(crumb._id)"
+                >
+                  {{ crumb.name }}
+                </button>
+              </template>
+            </nav>
 
-        <!-- Search & Filter Bar -->
-        <div class="fm-toolbar-filters">
-          <div class="fm-search-wrap">
-            <Search :size="14" class="fm-search-icon" />
-            <input
-              v-model="searchQuery"
-              type="text"
-              class="fm-search-input"
-              placeholder="Search folders & images..."
-              aria-label="Search folders and images"
-            />
-            <button v-if="searchQuery" class="fm-search-clear" @click="searchQuery = ''" aria-label="Clear search">
-              <X :size="13" />
-            </button>
+            <span class="fm-summary-chip">
+              {{ sortedFolders.length + sortedImages.length }} item{{ sortedFolders.length + sortedImages.length === 1 ? '' : 's' }} · {{ totalSizeLabel }}
+            </span>
           </div>
-          <div class="fm-filter-pills" role="group" aria-label="Filter by image type">
+
+          <div class="fm-workspace-controls">
+            <!-- Mobile Search (shown when topbar search is hidden on <768px) -->
+            <div class="fm-search-wrap fm-mobile-only-search">
+              <Search :size="14" class="fm-search-icon" />
+              <input
+                v-model="searchQuery"
+                type="text"
+                class="fm-search-input"
+                placeholder="Search..."
+                aria-label="Search folders and assets"
+              />
+              <button v-if="searchQuery" class="fm-search-clear" @click="searchQuery = ''" aria-label="Clear search">
+                <X :size="13" />
+              </button>
+            </div>
+
+            <!-- Type Filter Pills -->
+            <div class="fm-filter-pills" role="group" aria-label="Filter by image type">
+              <button
+                v-for="pill in typeFilterOptions"
+                :key="pill.value"
+                class="fm-filter-pill"
+                :class="{ active: typeFilter === pill.value }"
+                @click="typeFilter = pill.value"
+              >
+                {{ pill.label }}
+              </button>
+            </div>
+
+            <!-- Sort -->
+            <div class="fm-sort-wrap">
+              <ArrowUpDown :size="13" class="fm-sort-icon" />
+              <select v-model="sortBy" class="fm-sort-select" aria-label="Sort items by">
+                <option value="name">Name</option>
+                <option value="date">Modified</option>
+                <option value="size">Size</option>
+                <option value="type">Type</option>
+              </select>
+              <button class="fm-sort-dir-btn" @click="toggleSortDir" :title="sortDir === 'asc' ? 'Ascending' : 'Descending'">
+                <ArrowUp v-if="sortDir === 'asc'" :size="13" />
+                <ArrowDown v-else :size="13" />
+              </button>
+            </div>
+
+            <!-- Select All -->
             <button
-              v-for="pill in typeFilterOptions"
-              :key="pill.value"
-              class="fm-filter-pill"
-              :class="{ active: typeFilter === pill.value }"
-              @click="typeFilter = pill.value"
+              v-if="sortedImages.length > 0"
+              class="fm-btn fm-btn-ghost fm-btn-sm"
+              @click="toggleSelectAll"
             >
-              {{ pill.label }}
+              <CheckSquare :size="13" />
+              {{ allImagesSelected ? 'Deselect' : 'Select All' }}
             </button>
+
+            <!-- 3-Mode Segmented View Switcher -->
+            <div class="fm-segmented" role="group" aria-label="View mode">
+              <button class="fm-seg-btn" :class="{ active: viewMode === 'grid' }" @click="viewMode = 'grid'" title="Grid View">
+                <LayoutGrid :size="14" /> Grid
+              </button>
+              <button class="fm-seg-btn" :class="{ active: viewMode === 'compact' }" @click="viewMode = 'compact'" title="Compact View">
+                <Grid3x3 :size="14" /> Compact
+              </button>
+              <button class="fm-seg-btn" :class="{ active: viewMode === 'table' }" @click="viewMode = 'table'" title="Table View">
+                <Table2 :size="14" /> Table
+              </button>
+            </div>
           </div>
         </div>
 
@@ -169,7 +137,7 @@
 
         <input ref="fileInput" type="file" accept="image/*" multiple class="hidden" @change="handleUpload" />
 
-        <!-- Content -->
+        <!-- Workspace Content -->
         <div
           class="fm-content"
           @dragover.prevent="handleWorkspaceDragOver"
@@ -178,121 +146,92 @@
         >
           <!-- Drag & Drop Overlay -->
           <div v-if="isDragging" class="fm-drop-overlay">
-            <Upload :size="30" />
+            <Upload :size="32" />
             <div class="fm-drop-overlay-title">Drop images here to upload</div>
-            <span style="font-size:12.5px">PNG, JPEG, WebP, GIF, SVG, BMP up to 20 MB</span>
+            <span style="font-size:13px">PNG, JPEG, WebP, GIF, SVG, BMP up to 20 MB</span>
           </div>
 
-          <!-- Loading -->
-          <div v-else-if="explorerStore.loading" class="fm-skeletons" :class="`fm-skeletons--${viewMode}`">
+          <!-- Loading Skeletons -->
+          <div v-else-if="explorerStore.loading" class="fm-skeletons">
             <div v-for="i in 8" :key="i" class="fm-skeleton"></div>
           </div>
 
           <!-- Empty Folder -->
           <div v-else-if="explorerStore.isEmpty" class="fm-empty">
-            <div class="fm-empty-icon"><FolderOpen :size="36" /></div>
+            <img src="/cloud-empty.png" alt="Empty folder" style="width:120px; height:auto; object-fit:contain;" />
             <p class="fm-empty-title">This folder is empty</p>
-            <p class="fm-empty-sub">Drag images here or click Upload to get started</p>
-            <button class="fm-btn fm-btn-primary fm-btn-sm" @click="triggerUpload">
-              <Upload :size="13" /> Upload Images
-            </button>
+            <p class="fm-empty-sub">Drag and drop images anywhere here, or click below to upload your first asset.</p>
+            <div style="display:flex; gap:8px; margin-top:4px;">
+              <button class="fm-btn fm-btn-primary fm-btn-sm" @click="triggerUpload">
+                <Upload :size="13" /> Upload Images
+              </button>
+              <button class="fm-btn fm-btn-ghost fm-btn-sm" @click="openNewFolder">
+                <FolderPlus :size="13" /> New Folder
+              </button>
+            </div>
           </div>
 
           <!-- No Filter Matches -->
           <div v-else-if="sortedFolders.length === 0 && sortedImages.length === 0" class="fm-empty">
-            <div class="fm-empty-icon"><Search :size="32" /></div>
+            <div class="fm-empty-icon"><Search :size="28" /></div>
             <p class="fm-empty-title">No matching assets</p>
-            <p class="fm-empty-sub">Try adjusting your search or image type filter</p>
+            <p class="fm-empty-sub">Try adjusting your search query or image format filter.</p>
             <button class="fm-btn fm-btn-ghost fm-btn-sm" @click="clearFilters">Clear Filters</button>
           </div>
 
-          <!-- ===== ICON GRIDS ===== -->
-          <div v-else-if="['very-big','extra-large','medium','small'].includes(viewMode)" class="fm-icons-grid" :class="`fm-icons-grid--${viewMode}`">
-            <!-- Folders -->
-            <div v-for="folder in sortedFolders" :key="folder._id" class="fm-icon-item fm-icon-folder" @dblclick="goToFolder(folder._id, folder.name)">
-              <FolderIcon :size="folderIconSize" />
-              <span class="fm-icon-label" :title="folder.name">{{ folder.name }}</span>
-              <div class="fm-icon-actions">
-                <button class="fm-icon-btn" @click.stop="openRenameFolder(folder)" title="Rename"><Pencil :size="12" /></button>
-                <button class="fm-icon-btn danger" @click.stop="confirmDeleteFolder(folder)" title="Delete"><Trash2 :size="12" /></button>
+          <!-- ===== GRID / COMPACT VIEW ===== -->
+          <template v-else-if="viewMode === 'grid' || viewMode === 'compact'">
+            <!-- Folders Section -->
+            <section v-if="sortedFolders.length > 0" class="fm-section">
+              <div class="fm-section-header">
+                <span class="fm-section-title">Folders ({{ sortedFolders.length }})</span>
               </div>
-            </div>
-
-            <!-- Images -->
-            <div
-              v-for="image in sortedImages"
-              :key="image._id"
-              class="fm-icon-item fm-icon-image"
-              :class="{ selected: isSelected(image._id) }"
-            >
-              <input
-                type="checkbox"
-                class="fm-select-check fm-icon-check"
-                :checked="isSelected(image._id)"
-                @click.stop="toggleSelect(image._id)"
-                :aria-label="`Select ${image.originalName}`"
-              />
-              <div class="fm-icon-thumb" @click="openInspector(image)">
-                <img :src="getPreviewUrl(image)" :alt="image.originalName" loading="lazy" />
-                <div class="fm-icon-thumb-overlay">
-                  <button class="fm-overlay-btn" @click.stop="openInspector(image)" title="Inspect"><Maximize2 :size="12" /></button>
+              <div class="fm-folders-grid">
+                <div
+                  v-for="folder in sortedFolders"
+                  :key="folder._id"
+                  class="fm-folder-card"
+                  @click="goToFolder(folder._id)"
+                >
+                  <FolderIcon :size="22" />
+                  <span class="fm-folder-card-name" :title="folder.name">{{ folder.name }}</span>
+                  <div class="fm-folder-card-actions">
+                    <button class="fm-icon-btn" @click.stop="openRenameFolder(folder)" title="Rename Folder">
+                      <Pencil :size="12" />
+                    </button>
+                    <button class="fm-icon-btn danger" @click.stop="confirmDeleteFolder(folder)" title="Delete Folder">
+                      <Trash2 :size="12" />
+                    </button>
+                  </div>
                 </div>
               </div>
-              <span class="fm-icon-label" :title="image.originalName">{{ image.originalName }}</span>
-              <button class="fm-copy-url-btn" @click="copyAssetText(image.cdnUrl, image._id, 'CDN URL')" :class="{ copied: copiedId === image._id }">
-                <Check v-if="copiedId === image._id" :size="11" /> <Link2 v-else :size="11" />
-                {{ copiedId === image._id ? 'Copied!' : 'Copy URL' }}
-              </button>
-              <div class="fm-icon-actions">
-                <button class="fm-icon-btn" @click="openReplaceImage(image)" title="Replace Asset (Same URL)"><RefreshCw :size="12" /></button>
-                <button class="fm-icon-btn" @click="openRenameImage(image)" title="Rename"><Pencil :size="12" /></button>
-                <button class="fm-icon-btn" @click="openMoveImage(image)" title="Move"><FolderInput :size="12" /></button>
-                <button class="fm-icon-btn danger" @click="confirmDeleteImage(image)" title="Delete"><Trash2 :size="12" /></button>
-              </div>
-            </div>
-          </div>
+            </section>
 
-          <!-- ===== LIST view ===== -->
-          <div v-else-if="viewMode === 'list'" class="fm-listview">
-            <div v-for="folder in sortedFolders" :key="folder._id" class="fm-listview-item fm-listview-folder" @dblclick="goToFolder(folder._id, folder.name)">
-              <FolderIcon :size="20" />
-              <span class="fm-listview-name">{{ folder.name }}</span>
-              <div class="fm-listview-actions">
-                <button class="fm-icon-btn" @click.stop="openRenameFolder(folder)" title="Rename"><Pencil :size="12" /></button>
-                <button class="fm-icon-btn danger" @click.stop="confirmDeleteFolder(folder)" title="Delete"><Trash2 :size="12" /></button>
+            <!-- Assets Section -->
+            <section v-if="sortedImages.length > 0" class="fm-section">
+              <div class="fm-section-header">
+                <span class="fm-section-title">Assets ({{ sortedImages.length }})</span>
               </div>
-            </div>
-            <div
-              v-for="image in sortedImages"
-              :key="image._id"
-              class="fm-listview-item fm-listview-image"
-              :class="{ selected: isSelected(image._id) }"
-            >
-              <input
-                type="checkbox"
-                class="fm-select-check"
-                :checked="isSelected(image._id)"
-                @click.stop="toggleSelect(image._id)"
-                :aria-label="`Select ${image.originalName}`"
-              />
-              <div class="fm-listview-img-icon" @click="openInspector(image)">
-                <img :src="getPreviewUrl(image)" :alt="image.originalName" loading="lazy" />
+              <div class="fm-assets-grid" :class="{ 'fm-assets-grid--compact': viewMode === 'compact' }">
+                <AssetCard
+                  v-for="image in sortedImages"
+                  :key="image._id"
+                  :image="image"
+                  :selected="isSelected(image._id)"
+                  :copied="copiedId === image._id"
+                  @inspect="openInspector"
+                  @toggle-select="toggleSelect"
+                  @copy="(img) => copyAssetText(img.cdnUrl, img._id, 'CDN URL')"
+                  @replace="openReplaceImage"
+                  @rename="openRenameImage"
+                  @move="openMoveImage"
+                  @delete="confirmDeleteImage"
+                />
               </div>
-              <span class="fm-listview-name" @click="openInspector(image)">{{ image.originalName }}</span>
-              <div class="fm-listview-actions">
-                <button class="fm-copy-url-btn fm-copy-url-btn--sm" @click="copyAssetText(image.cdnUrl, image._id, 'CDN URL')" :class="{ copied: copiedId === image._id }">
-                  <Check v-if="copiedId === image._id" :size="10" /><Link2 v-else :size="10" /> {{ copiedId === image._id ? 'Copied!' : 'Copy URL' }}
-                </button>
-                <button class="fm-icon-btn" @click="openInspector(image)" title="Inspect"><Maximize2 :size="12" /></button>
-                <button class="fm-icon-btn" @click="openReplaceImage(image)" title="Replace Asset (Same URL)"><RefreshCw :size="12" /></button>
-                <button class="fm-icon-btn" @click="openRenameImage(image)" title="Rename"><Pencil :size="12" /></button>
-                <button class="fm-icon-btn" @click="openMoveImage(image)" title="Move"><FolderInput :size="12" /></button>
-                <button class="fm-icon-btn danger" @click="confirmDeleteImage(image)" title="Delete"><Trash2 :size="12" /></button>
-              </div>
-            </div>
-          </div>
+            </section>
+          </template>
 
-          <!-- ===== DETAILS view ===== -->
+          <!-- ===== TABLE VIEW ===== -->
           <div v-else class="fm-list">
             <table class="fm-table">
               <thead>
@@ -308,15 +247,15 @@
                     />
                   </th>
                   <th @click="setSortBy('name')" class="fm-th-sortable">Name <span v-if="sortBy==='name'">{{ sortDir==='asc' ? '↑' : '↓' }}</span></th>
-                  <th>Type</th>
+                  <th>Format</th>
                   <th @click="setSortBy('size')" class="fm-th-sortable">Size <span v-if="sortBy==='size'">{{ sortDir==='asc' ? '↑' : '↓' }}</span></th>
-                  <th @click="setSortBy('date')" class="fm-th-sortable">Date Modified <span v-if="sortBy==='date'">{{ sortDir==='asc' ? '↑' : '↓' }}</span></th>
+                  <th @click="setSortBy('date')" class="fm-th-sortable">Modified <span v-if="sortBy==='date'">{{ sortDir==='asc' ? '↑' : '↓' }}</span></th>
                   <th>CDN URL</th>
                   <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="folder in sortedFolders" :key="folder._id" class="fm-table-row" @dblclick="goToFolder(folder._id, folder.name)">
+                <tr v-for="folder in sortedFolders" :key="folder._id" class="fm-table-row" @click="goToFolder(folder._id)">
                   <td></td>
                   <td class="fm-name-cell">
                     <FolderIcon :size="18" />
@@ -327,8 +266,8 @@
                   <td>{{ formatDate(folder.createdAt) }}</td>
                   <td>—</td>
                   <td class="fm-actions-cell">
-                    <button class="fm-icon-btn" @click="openRenameFolder(folder)" title="Rename"><Pencil :size="13" /></button>
-                    <button class="fm-icon-btn danger" @click="confirmDeleteFolder(folder)" title="Delete"><Trash2 :size="13" /></button>
+                    <button class="fm-icon-btn" @click.stop="openRenameFolder(folder)" title="Rename"><Pencil :size="13" /></button>
+                    <button class="fm-icon-btn danger" @click.stop="confirmDeleteFolder(folder)" title="Delete"><Trash2 :size="13" /></button>
                   </td>
                 </tr>
                 <tr
@@ -347,22 +286,27 @@
                     />
                   </td>
                   <td class="fm-name-cell" @click="openInspector(image)">
-                    <div class="fm-detail-thumb"><img :src="getPreviewUrl(image)" :alt="image.originalName" /></div>
+                    <div class="fm-detail-thumb"><img :src="getPreviewUrl(image, { thumb: true })" :alt="image.originalName" /></div>
                     {{ image.originalName }}
                   </td>
-                  <td><span class="fm-badge image">{{ image.mimeType?.split('/')[1]?.replace('+xml','').toUpperCase() }}</span></td>
+                  <td><span class="fm-badge image">{{ getFormatLabel(image.mimeType) }}</span></td>
                   <td>{{ formatSize(image.size) }}</td>
                   <td>{{ formatDate(image.updatedAt || image.createdAt) }}</td>
                   <td>
                     <div class="fm-table-url-row">
                       <span class="fm-url-truncate">{{ image.cdnUrl }}</span>
-                      <button class="fm-copy-url-btn fm-copy-url-btn--sm" @click="copyAssetText(image.cdnUrl, image._id, 'CDN URL')" :class="{ copied: copiedId === image._id }">
-                        <Check v-if="copiedId === image._id" :size="10" /><Link2 v-else :size="10" /> {{ copiedId === image._id ? 'Copied!' : 'URL' }}
+                      <button
+                        class="fm-copy-url-btn fm-copy-url-btn--sm"
+                        :class="{ copied: copiedId === image._id }"
+                        @click="copyAssetText(image.cdnUrl, image._id, 'CDN URL')"
+                      >
+                        <Check v-if="copiedId === image._id" :size="10" /><Link2 v-else :size="10" />
+                        {{ copiedId === image._id ? 'Copied' : 'Copy' }}
                       </button>
                     </div>
                   </td>
                   <td class="fm-actions-cell">
-                    <button class="fm-icon-btn" @click="openInspector(image)" title="Inspect"><Maximize2 :size="13" /></button>
+                    <button class="fm-icon-btn" @click="openInspector(image)" title="Preview"><Maximize2 :size="13" /></button>
                     <button class="fm-icon-btn" @click="openReplaceImage(image)" title="Replace Asset (Same URL)"><RefreshCw :size="13" /></button>
                     <button class="fm-icon-btn" @click="openRenameImage(image)" title="Rename"><Pencil :size="13" /></button>
                     <button class="fm-icon-btn" @click="openMoveImage(image)" title="Move"><FolderInput :size="13" /></button>
@@ -372,14 +316,6 @@
               </tbody>
             </table>
           </div>
-        </div>
-
-        <!-- Status Bar -->
-        <div class="fm-statusbar">
-          <span><Folder :size="12" /> {{ sortedFolders.length }} folder{{ sortedFolders.length !== 1 ? 's' : '' }}</span>
-          <span><ImageIcon :size="12" /> {{ sortedImages.length }} image{{ sortedImages.length !== 1 ? 's' : '' }}</span>
-          <span><Database :size="12" /> {{ totalSizeMB }}</span>
-          <span class="fm-statusbar-view"><Eye :size="12" /> {{ viewModeLabel }}</span>
         </div>
       </main>
     </div>
@@ -398,80 +334,32 @@
       </button>
     </div>
 
-    <!-- ===== Lightbox / Asset Inspector Modal ===== -->
-    <div v-if="inspectorImage" class="fm-modal-overlay" @click.self="closeInspector">
-      <div class="fm-modal fm-modal--inspector">
-        <div class="fm-modal-titlebar">
-          <ImageIcon :size="16" />
-          <h3 style="flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Asset Inspector</h3>
-          <button class="fm-icon-btn" @click="closeInspector" aria-label="Close inspector"><X :size="15" /></button>
-        </div>
-        <div class="fm-inspector-layout">
-          <div class="fm-inspector-stage fm-checkerboard">
-            <img :src="getPreviewUrl(inspectorImage)" :alt="inspectorImage.originalName" @load="onInspectorImageLoad" />
-          </div>
-          <div class="fm-inspector-details">
-            <div class="fm-inspector-title">{{ inspectorImage.originalName }}</div>
+    <!-- ===== Inspector & Replace Modals ===== -->
+    <AssetInspectorModal
+      :image="inspectorImage"
+      @close="closeInspector"
+      @copy-text="copyAssetText"
+      @open-tab="openImage"
+      @action="handleInspectorAction"
+    />
 
-            <div class="fm-inspector-meta-grid">
-              <div class="fm-inspector-meta-item">
-                <span class="fm-inspector-meta-label">Dimensions</span>
-                <span class="fm-inspector-meta-val">{{ inspectorDims || 'Loading...' }}</span>
-              </div>
-              <div class="fm-inspector-meta-item">
-                <span class="fm-inspector-meta-label">File Size</span>
-                <span class="fm-inspector-meta-val">{{ formatSize(inspectorImage.size) }}</span>
-              </div>
-              <div class="fm-inspector-meta-item">
-                <span class="fm-inspector-meta-label">Format</span>
-                <span class="fm-inspector-meta-val">{{ ALLOWED_REPLACE_TYPES[inspectorImage.mimeType]?.label || inspectorImage.mimeType }}</span>
-              </div>
-              <div class="fm-inspector-meta-item">
-                <span class="fm-inspector-meta-label">Last Updated</span>
-                <span class="fm-inspector-meta-val">{{ formatDate(inspectorImage.updatedAt || inspectorImage.createdAt) }}</span>
-              </div>
-            </div>
+    <ReplaceAssetModal
+      :target-image="replaceTarget"
+      :loading="replaceLoading"
+      :server-error="replaceError"
+      @close="closeReplaceModal"
+      @submit="submitReplaceImage"
+      @version-restored="handleVersionRestored"
+    />
 
-            <div class="fm-inspector-url-box">{{ inspectorImage.cdnUrl }}</div>
+    <ApiTokensModal
+      :open="tokensModalOpen"
+      :current-folder-id="explorerStore.currentFolderId"
+      :folder-label="currentFolderLabel"
+      @close="tokensModalOpen = false"
+    />
 
-            <div class="fm-inspector-copy-group">
-              <button class="fm-copy-url-btn" @click="copyAssetText(inspectorImage.cdnUrl, inspectorImage._id, 'CDN URL')">
-                <Link2 :size="12" /> Copy URL
-              </button>
-              <button class="fm-btn fm-btn-ghost fm-btn-sm" @click="copyAssetText(buildHtmlTag(inspectorImage), null, 'HTML <img> tag')">
-                <Code :size="12" /> Copy &lt;img&gt;
-              </button>
-              <button class="fm-btn fm-btn-ghost fm-btn-sm" @click="copyAssetText(buildMarkdown(inspectorImage), null, 'Markdown')">
-                <FileText :size="12" /> Markdown
-              </button>
-              <button class="fm-btn fm-btn-ghost fm-btn-sm" @click="openImage(inspectorImage.cdnUrl)">
-                <ExternalLink :size="12" /> Open Tab
-              </button>
-              <a class="fm-btn fm-btn-ghost fm-btn-sm" :href="getPreviewUrl(inspectorImage)" :download="inspectorImage.originalName" style="text-decoration:none">
-                <Download :size="12" /> Download
-              </a>
-            </div>
-
-            <div class="fm-inspector-actions">
-              <button class="fm-btn fm-btn-primary fm-btn-sm" @click="inspectToAction('replace')">
-                <RefreshCw :size="12" /> Replace (Same URL)
-              </button>
-              <button class="fm-btn fm-btn-ghost fm-btn-sm" @click="inspectToAction('rename')">
-                <Pencil :size="12" /> Rename
-              </button>
-              <button class="fm-btn fm-btn-ghost fm-btn-sm" @click="inspectToAction('move')">
-                <FolderInput :size="12" /> Move
-              </button>
-              <button class="fm-btn fm-btn-danger fm-btn-sm" @click="inspectToAction('delete')">
-                <Trash2 :size="12" /> Delete
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- ===== Modals ===== -->
+    <!-- ===== Standard Modals ===== -->
     <!-- New Folder -->
     <div v-if="modal.newFolder" class="fm-modal-overlay" @click.self="closeModals">
       <div class="fm-modal">
@@ -488,6 +376,7 @@
         </div>
       </div>
     </div>
+
     <!-- Rename Folder -->
     <div v-if="modal.renameFolder" class="fm-modal-overlay" @click.self="closeModals">
       <div class="fm-modal">
@@ -504,6 +393,7 @@
         </div>
       </div>
     </div>
+
     <!-- Rename Image -->
     <div v-if="modal.renameImage" class="fm-modal-overlay" @click.self="closeModals">
       <div class="fm-modal">
@@ -520,6 +410,7 @@
         </div>
       </div>
     </div>
+
     <!-- Move Image (Single or Bulk) -->
     <div v-if="modal.moveImage" class="fm-modal-overlay" @click.self="closeModals">
       <div class="fm-modal">
@@ -528,10 +419,19 @@
           <h3>{{ modal.bulkMove ? `Move ${selectedIds.length} Images` : 'Move Image' }}</h3>
         </div>
         <div class="fm-modal-body">
-          <p class="fm-modal-sub">Select destination:</p>
+          <p class="fm-modal-sub">Select destination directory:</p>
           <div class="fm-folder-list">
-            <button class="fm-folder-option" :class="{ active: modal.targetFolderId === null }" @click="modal.targetFolderId = null"><HardDrive :size="14" /> Root</button>
-            <button v-for="f in explorerStore.flattenedFolders" :key="f._id" class="fm-folder-option" :style="{ paddingLeft: `${10 + f.depth * 14}px` }" :class="{ active: modal.targetFolderId === f._id }" @click="modal.targetFolderId = f._id">
+            <button class="fm-folder-option" :class="{ active: modal.targetFolderId === null }" @click="modal.targetFolderId = null">
+              <HardDrive :size="14" /> Root
+            </button>
+            <button
+              v-for="f in explorerStore.flattenedFolders"
+              :key="f._id"
+              class="fm-folder-option"
+              :style="{ paddingLeft: `${10 + f.depth * 14}px` }"
+              :class="{ active: modal.targetFolderId === f._id }"
+              @click="modal.targetFolderId = f._id"
+            >
               <Folder :size="14" /> {{ f.name }}
             </button>
           </div>
@@ -545,90 +445,16 @@
         </div>
       </div>
     </div>
-    <!-- Replace Image -->
-    <div v-if="modal.replaceImage" class="fm-modal-overlay" @click.self="closeModals">
-      <div class="fm-modal fm-modal--wide">
-        <div class="fm-modal-titlebar"><RefreshCw :size="16" /><h3>Replace Asset (Keep Same URL)</h3></div>
-        <div class="fm-modal-body">
-          <div class="fm-replace-current">
-            <div class="fm-replace-thumb">
-              <img :src="getPreviewUrl(modal.targetItem)" :alt="modal.targetItem?.originalName" />
-            </div>
-            <div class="fm-replace-meta">
-              <div class="fm-replace-name" :title="modal.targetItem?.originalName">{{ modal.targetItem?.originalName }}</div>
-              <div class="fm-replace-badges">
-                <span class="fm-badge image">{{ expectedTypeInfo?.label || modal.targetItem?.mimeType }} only</span>
-                <span>{{ formatSize(modal.targetItem?.size || 0) }}</span>
-              </div>
-            </div>
-          </div>
 
-          <div class="fm-replace-url-note" :title="modal.targetItem?.cdnUrl">
-            <Link2 :size="12" style="flex-shrink:0" />
-            <span>URL stays identical: {{ modal.targetItem?.cdnUrl }}</span>
-          </div>
-
-          <input
-            ref="replaceFileInput"
-            type="file"
-            :accept="modal.targetItem?.mimeType"
-            class="hidden"
-            @change="handleReplaceFileSelect"
-          />
-
-          <div
-            v-if="!modal.replaceFile"
-            class="fm-replace-dropzone"
-            :class="{ 'drag-over': replaceDragging }"
-            @click="triggerReplaceFile"
-            @dragover.prevent="replaceDragging = true"
-            @dragleave="replaceDragging = false"
-            @drop.prevent="handleReplaceDrop"
-          >
-            <Upload :size="22" />
-            <div class="fm-replace-dropzone-title">Click or drag a {{ expectedTypeInfo?.label }} file here</div>
-            <div class="fm-replace-dropzone-sub">
-              Strict type lock: only {{ expectedTypeInfo?.extensions.join(' / ') }} files up to 20 MB are allowed
-            </div>
-          </div>
-
-          <div v-else class="fm-replace-new">
-            <div class="fm-replace-thumb">
-              <img :src="modal.replacePreviewUrl" :alt="modal.replaceFile.name" />
-            </div>
-            <div class="fm-replace-meta">
-              <div class="fm-replace-name" :title="modal.replaceFile.name">{{ modal.replaceFile.name }}</div>
-              <div class="fm-replace-badges">
-                <span>{{ formatSize(modal.targetItem?.size || 0) }} → <strong>{{ formatSize(modal.replaceFile.size) }}</strong></span>
-              </div>
-            </div>
-            <button type="button" class="fm-btn fm-btn-ghost fm-btn-sm" @click="triggerReplaceFile" :disabled="modal.loading">Change</button>
-          </div>
-
-          <label class="fm-replace-checkbox">
-            <input type="checkbox" v-model="modal.keepOriginalName" :disabled="modal.loading" />
-            <span>Keep current display name (<strong>{{ modal.targetItem?.originalName }}</strong>)</span>
-          </label>
-
-          <p v-if="modal.error" class="fm-modal-error"><AlertCircle :size="13" />{{ modal.error }}</p>
-        </div>
-        <div class="fm-modal-footer">
-          <button class="fm-btn fm-btn-ghost" @click="closeModals" :disabled="modal.loading">Cancel</button>
-          <button class="fm-btn fm-btn-primary" @click="submitReplaceImage" :disabled="modal.loading || !modal.replaceFile">
-            <Loader2 v-if="modal.loading" :size="13" class="spin" /> Replace Asset
-          </button>
-        </div>
-      </div>
-    </div>
-    <!-- Delete (Single or Bulk) -->
+    <!-- Delete Confirm (Single or Bulk) -->
     <div v-if="modal.deleteConfirm" class="fm-modal-overlay" @click.self="closeModals">
       <div class="fm-modal">
-        <div class="fm-modal-titlebar danger"><Trash2 :size="16" /><h3>Confirm Delete</h3></div>
+        <div class="fm-modal-titlebar danger"><Trash2 :size="16" /><h3>Move to Trash</h3></div>
         <div class="fm-modal-body">
           <p class="fm-modal-sub">
-            <template v-if="modal.deleteTarget?.type === 'folder'">Delete <strong>{{ modal.deleteTarget.item.name }}</strong> and all images inside? This cannot be undone.</template>
-            <template v-else-if="modal.deleteTarget?.type === 'bulk'">Delete <strong>{{ modal.deleteTarget.ids.length }} selected image(s)</strong>? This cannot be undone.</template>
-            <template v-else>Delete <strong>{{ modal.deleteTarget?.item?.originalName }}</strong>? This cannot be undone.</template>
+            <template v-if="modal.deleteTarget?.type === 'folder'">Move <strong>{{ modal.deleteTarget.item.name }}</strong> and all images inside to Trash? You can restore them within 30 days.</template>
+            <template v-else-if="modal.deleteTarget?.type === 'bulk'">Move <strong>{{ modal.deleteTarget.ids.length }} selected image(s)</strong> to Trash? You can restore them within 30 days.</template>
+            <template v-else>Move <strong>{{ modal.deleteTarget?.item?.originalName }}</strong> to Trash? You can restore it within 30 days.</template>
           </p>
           <p v-if="modal.error" class="fm-modal-error"><AlertCircle :size="13" />{{ modal.error }}</p>
         </div>
@@ -644,27 +470,42 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { useExplorerStore } from '../stores/explorer'
+import { useTrashStore } from '../stores/trash'
 import { useToastStore } from '../stores/toast'
+import AppTopbar from '../components/AppTopbar.vue'
+import FolderSidebar from '../components/FolderSidebar.vue'
 import FolderIcon from '../components/FolderIcon.vue'
+import AssetCard from '../components/AssetCard.vue'
+import AssetInspectorModal from '../components/AssetInspectorModal.vue'
+import ReplaceAssetModal from '../components/ReplaceAssetModal.vue'
+import ApiTokensModal from '../components/ApiTokensModal.vue'
+import { formatSize, formatDate, getPreviewUrl, getFormatLabel } from '../utils/format'
 import {
-  ImageIcon, LogOut, HardDrive, Folder, FolderOpen, FolderPlus, FolderInput,
-  Database, ChevronRight, Upload, LayoutGrid, LayoutDashboard, Grid2x2, Grid3x3, AlignLeft,
-  Table2, Loader2, AlertCircle, Pencil, Trash2, ExternalLink, Link2, Check,
-  ArrowUpDown, ArrowUp, ArrowDown, Eye, Shield, RefreshCw, Menu, Search, X,
-  Maximize2, CheckSquare, Code, FileText, Download
+  HardDrive, Folder, FolderOpen, FolderPlus, FolderInput,
+  ChevronRight, Upload, LayoutGrid, Grid3x3, Table2, Loader2,
+  AlertCircle, Pencil, Trash2, Link2, Check, ArrowUpDown, ArrowUp,
+  ArrowDown, RefreshCw, Search, X, Maximize2, CheckSquare
 } from 'lucide-vue-next'
 
 const router = useRouter()
+const route = useRoute()
 const authStore = useAuthStore()
 const explorerStore = useExplorerStore()
+const trashStore = useTrashStore()
 const toastStore = useToastStore()
 
 const mobileSidebarOpen = ref(false)
+const tokensModalOpen = ref(false)
 const searchQuery = ref('')
+
+const currentFolderLabel = computed(() => {
+  if (!explorerStore.breadcrumb.length) return 'Root'
+  return `Root / ${explorerStore.breadcrumb.map((b) => b.name).join(' / ')}`
+})
 const typeFilter = ref('all')
 const typeFilterOptions = [
   { value: 'all', label: 'All' },
@@ -675,15 +516,7 @@ const typeFilterOptions = [
   { value: 'image/gif', label: 'GIF' },
 ]
 
-// View mode
-const viewMode = ref('medium')
-const folderIconSize = computed(() => ({ 'very-big': 80, 'extra-large': 56, medium: 44, small: 30 })[viewMode.value] || 44)
-const viewModeLabel = computed(() => ({
-  'very-big': 'Very Big Icons', 'extra-large': 'Extra Large Icons', medium: 'Medium Icons', small: 'Small Icons',
-  list: 'List', details: 'Details'
-})[viewMode.value])
-
-// Sort
+const viewMode = ref('grid') // 'grid' | 'compact' | 'table'
 const sortBy = ref('name')
 const sortDir = ref('asc')
 function toggleSortDir() { sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc' }
@@ -742,32 +575,45 @@ function toggleSelectAll() {
 }
 function clearSelection() { selectedIds.value = [] }
 
-async function goToFolder(folderId, folderName) {
+// Route-driven folder navigation (browser Back/Forward safe)
+async function goToFolder(folderId) {
   mobileSidebarOpen.value = false
   clearSelection()
-  await explorerStore.navigateTo(folderId, folderName)
+  const targetId = folderId ? String(folderId) : null
+  const currentRouteId = route.params.folderId ? String(route.params.folderId) : null
+  if (targetId === currentRouteId) return
+  await router.push(targetId ? { name: 'Dashboard', params: { folderId: targetId } } : { name: 'Dashboard' })
 }
 
-// Inspector
-const inspectorImage = ref(null)
-const inspectorDims = ref('')
-function openInspector(image) {
-  inspectorDims.value = ''
-  inspectorImage.value = image
-}
-function closeInspector() {
-  inspectorImage.value = null
-  inspectorDims.value = ''
-}
-function onInspectorImageLoad(e) {
-  const el = e.target
-  if (el?.naturalWidth && el?.naturalHeight) {
-    inspectorDims.value = `${el.naturalWidth} × ${el.naturalHeight} px`
+let routeSyncSeq = 0
+async function syncFolderFromRoute(rawFolderId, forceTreeRefresh = false) {
+  const seq = ++routeSyncSeq
+  mobileSidebarOpen.value = false
+  clearSelection()
+  closeInspector()
+  closeReplaceModal()
+  closeModals()
+
+  if (!explorerStore.foldersLoaded || forceTreeRefresh) {
+    await explorerStore.fetchAllFolders()
+    if (seq !== routeSyncSeq) return
   }
+
+  const folderId = rawFolderId ? String(rawFolderId) : null
+  if (folderId && explorerStore.foldersLoaded && !explorerStore.hasFolder(folderId)) {
+    toastStore.error('Folder not found or was deleted')
+    await router.replace({ name: 'Dashboard' })
+    return
+  }
+
+  await explorerStore.navigateTo(folderId)
 }
-function inspectToAction(action) {
-  const target = inspectorImage.value
-  if (!target) return
+
+// Inspector & Replace Modals
+const inspectorImage = ref(null)
+function openInspector(image) { inspectorImage.value = image }
+function closeInspector() { inspectorImage.value = null }
+function handleInspectorAction(action, target) {
   closeInspector()
   if (action === 'replace') openReplaceImage(target)
   else if (action === 'rename') openRenameImage(target)
@@ -775,84 +621,53 @@ function inspectToAction(action) {
   else if (action === 'delete') confirmDeleteImage(target)
 }
 
-function buildHtmlTag(image) {
-  const safeAlt = (image.originalName || 'image').replace(/"/g, '&quot;')
-  return `<img src="${image.cdnUrl}" alt="${safeAlt}" />`
+const replaceTarget = ref(null)
+const replaceLoading = ref(false)
+const replaceError = ref('')
+function openReplaceImage(image) {
+  closeModals()
+  replaceError.value = ''
+  replaceTarget.value = image
 }
-function buildMarkdown(image) {
-  return `![${image.originalName || 'image'}](${image.cdnUrl})`
+function closeReplaceModal() {
+  replaceTarget.value = null
+  replaceLoading.value = false
+  replaceError.value = ''
+}
+async function submitReplaceImage({ imageId, file, keepOriginalName }) {
+  replaceLoading.value = true
+  replaceError.value = ''
+  try {
+    await explorerStore.replaceImage(imageId, file, keepOriginalName)
+    toastStore.success('Asset replaced (CDN URL preserved)')
+    closeReplaceModal()
+  } catch (err) {
+    replaceError.value = err.response?.data?.message || 'Replace failed'
+    replaceLoading.value = false
+  }
+}
+function handleVersionRestored(updatedImage) {
+  if (!updatedImage) return
+  const idx = explorerStore.images.findIndex((i) => i._id === updatedImage._id)
+  if (idx !== -1) explorerStore.images[idx] = { ...explorerStore.images[idx], ...updatedImage }
+  if (replaceTarget.value?._id === updatedImage._id) {
+    replaceTarget.value = { ...replaceTarget.value, ...updatedImage }
+  }
 }
 
+// Upload
 const fileInput = ref(null)
-const replaceFileInput = ref(null)
 const isDragging = ref(false)
 let dragCounter = 0
-const replaceDragging = ref(false)
 const uploading = ref(false)
 const uploadLabel = ref('')
 const uploadPercent = ref(0)
 const copiedId = ref(null)
 
-const ALLOWED_REPLACE_TYPES = {
-  'image/jpeg': { label: 'JPEG', extensions: ['.jpg', '.jpeg', '.jpe'] },
-  'image/png': { label: 'PNG', extensions: ['.png'] },
-  'image/gif': { label: 'GIF', extensions: ['.gif'] },
-  'image/webp': { label: 'WebP', extensions: ['.webp'] },
-  'image/svg+xml': { label: 'SVG', extensions: ['.svg'] },
-  'image/bmp': { label: 'BMP', extensions: ['.bmp'] },
-}
-
-const modal = ref({
-  newFolder: false, renameFolder: false, renameImage: false,
-  moveImage: false, bulkMove: false, replaceImage: false, deleteConfirm: false,
-  folderName: '', imageName: '', targetFolderId: null,
-  targetItem: null, deleteTarget: null,
-  replaceFile: null, replacePreviewUrl: '', keepOriginalName: true,
-  error: '', loading: false,
-})
-
-const expectedTypeInfo = computed(() => ALLOWED_REPLACE_TYPES[modal.value.targetItem?.mimeType] || null)
-
-const totalSizeMB = computed(() => {
+const totalSizeLabel = computed(() => {
   const total = explorerStore.images.reduce((a, i) => a + i.size, 0)
-  return total === 0 ? '0 B' : formatSize(total)
+  return formatSize(total)
 })
-
-function formatSize(bytes) {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / 1024 / 1024).toFixed(2)} MB`
-}
-function formatDate(d) {
-  if (!d) return '—'
-  return new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
-}
-
-function getPreviewUrl(image) {
-  if (!image?.cdnUrl) return ''
-  const stamp = image.updatedAt || image.createdAt
-  return stamp ? `${image.cdnUrl}?v=${new Date(stamp).getTime()}` : image.cdnUrl
-}
-
-function revokeReplacePreview() {
-  if (modal.value.replacePreviewUrl) {
-    URL.revokeObjectURL(modal.value.replacePreviewUrl)
-  }
-}
-
-function closeModals() {
-  revokeReplacePreview()
-  if (replaceFileInput.value) replaceFileInput.value.value = ''
-  replaceDragging.value = false
-  Object.assign(modal.value, {
-    newFolder: false, renameFolder: false, renameImage: false,
-    moveImage: false, bulkMove: false, replaceImage: false, deleteConfirm: false,
-    folderName: '', imageName: '', targetFolderId: null,
-    targetItem: null, deleteTarget: null,
-    replaceFile: null, replacePreviewUrl: '', keepOriginalName: true,
-    error: '', loading: false,
-  })
-}
 
 function handleWorkspaceDragOver() {
   dragCounter++
@@ -862,13 +677,19 @@ function handleWorkspaceDragLeave() {
   dragCounter = Math.max(0, dragCounter - 1)
   if (dragCounter === 0) isDragging.value = false
 }
-
-function triggerUpload() { fileInput.value?.click() }
-async function handleUpload(e) { const files = Array.from(e.target.files); await processFiles(files); e.target.value = '' }
+function triggerUpload() {
+  mobileSidebarOpen.value = false
+  fileInput.value?.click()
+}
+async function handleUpload(e) {
+  const files = Array.from(e.target.files)
+  await processFiles(files)
+  e.target.value = ''
+}
 async function handleDrop(e) {
   dragCounter = 0
   isDragging.value = false
-  const files = Array.from(e.dataTransfer.files).filter(f => f.type.startsWith('image/'))
+  const files = Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith('image/'))
   if (files.length === 0) {
     toastStore.error('Only image files can be uploaded.')
     return
@@ -880,7 +701,6 @@ async function processFiles(files) {
   uploading.value = true
   uploadPercent.value = 0
   let okCount = 0
-  let failMessage = ''
   for (let i = 0; i < files.length; i++) {
     uploadLabel.value = `${i + 1}/${files.length}`
     uploadPercent.value = 0
@@ -888,8 +708,7 @@ async function processFiles(files) {
       await explorerStore.uploadImage(files[i], (pct) => { uploadPercent.value = pct })
       okCount++
     } catch (err) {
-      failMessage = err.response?.data?.message || `Failed: ${files[i].name}`
-      toastStore.error(failMessage)
+      toastStore.error(err.response?.data?.message || `Failed: ${files[i].name}`)
     }
   }
   uploading.value = false
@@ -898,7 +717,28 @@ async function processFiles(files) {
   }
 }
 
-function openNewFolder() { closeModals(); modal.value.newFolder = true }
+// Standard Modals
+const modal = ref({
+  newFolder: false, renameFolder: false, renameImage: false,
+  moveImage: false, bulkMove: false, deleteConfirm: false,
+  folderName: '', imageName: '', targetFolderId: null,
+  targetItem: null, deleteTarget: null, error: '', loading: false,
+})
+
+function closeModals() {
+  Object.assign(modal.value, {
+    newFolder: false, renameFolder: false, renameImage: false,
+    moveImage: false, bulkMove: false, deleteConfirm: false,
+    folderName: '', imageName: '', targetFolderId: null,
+    targetItem: null, deleteTarget: null, error: '', loading: false,
+  })
+}
+
+function openNewFolder() {
+  mobileSidebarOpen.value = false
+  closeModals()
+  modal.value.newFolder = true
+}
 async function submitNewFolder() {
   if (!modal.value.folderName.trim()) return
   modal.value.loading = true; modal.value.error = ''
@@ -940,6 +780,7 @@ async function submitRenameImage() {
     modal.value.loading = false
   }
 }
+
 function openMoveImage(image) {
   closeModals()
   modal.value.moveImage = true
@@ -972,70 +813,6 @@ async function submitMoveImage() {
   }
 }
 
-function openReplaceImage(image) {
-  closeModals()
-  modal.value.replaceImage = true
-  modal.value.targetItem = image
-  modal.value.keepOriginalName = true
-}
-function triggerReplaceFile() { replaceFileInput.value?.click() }
-function validateReplacementFile(file, targetImage) {
-  const expectedMime = targetImage?.mimeType
-  const typeInfo = ALLOWED_REPLACE_TYPES[expectedMime]
-  if (!typeInfo) return `Unsupported target image type: ${expectedMime || 'unknown'}`
-
-  if (file.type !== expectedMime) {
-    const receivedLabel = ALLOWED_REPLACE_TYPES[file.type]?.label || file.type || 'unknown type'
-    return `File type mismatch: this asset is ${typeInfo.label} (${expectedMime}) and cannot be replaced with ${receivedLabel}.`
-  }
-
-  const dotIdx = file.name.lastIndexOf('.')
-  const ext = dotIdx !== -1 ? file.name.slice(dotIdx).toLowerCase() : ''
-  if (!typeInfo.extensions.includes(ext)) {
-    return `Invalid extension: expected ${typeInfo.extensions.join(' or ')} for ${typeInfo.label} assets.`
-  }
-
-  if (file.size > 20 * 1024 * 1024) {
-    return 'File too large. Maximum size is 20 MB.'
-  }
-  return ''
-}
-function setReplacementFile(file) {
-  if (!file || !modal.value.targetItem) return
-  const validationError = validateReplacementFile(file, modal.value.targetItem)
-  if (validationError) {
-    modal.value.error = validationError
-    return
-  }
-  revokeReplacePreview()
-  modal.value.error = ''
-  modal.value.replaceFile = file
-  modal.value.replacePreviewUrl = URL.createObjectURL(file)
-}
-function handleReplaceFileSelect(e) {
-  const file = e.target.files?.[0]
-  if (file) setReplacementFile(file)
-  e.target.value = ''
-}
-function handleReplaceDrop(e) {
-  replaceDragging.value = false
-  const file = e.dataTransfer?.files?.[0]
-  if (file) setReplacementFile(file)
-}
-async function submitReplaceImage() {
-  if (!modal.value.replaceFile || !modal.value.targetItem) return
-  modal.value.loading = true
-  modal.value.error = ''
-  try {
-    await explorerStore.replaceImage(modal.value.targetItem._id, modal.value.replaceFile, modal.value.keepOriginalName)
-    toastStore.success('Asset replaced (CDN URL preserved)')
-    closeModals()
-  } catch (err) {
-    modal.value.error = err.response?.data?.message || 'Replace failed'
-    modal.value.loading = false
-  }
-}
-
 function confirmDeleteImage(image) { closeModals(); modal.value.deleteConfirm = true; modal.value.deleteTarget = { type: 'image', item: image } }
 function confirmBulkDelete() {
   if (selectedIds.value.length === 0) return
@@ -1049,17 +826,18 @@ async function submitDelete() {
     const { type, item, ids } = modal.value.deleteTarget
     if (type === 'folder') {
       await explorerStore.deleteFolder(item._id)
-      toastStore.success('Folder deleted')
+      toastStore.success('Moved folder to Trash')
     } else if (type === 'bulk') {
       const { deleted, failed } = await explorerStore.bulkDeleteImages(ids)
       clearSelection()
-      if (deleted > 0) toastStore.success(`Deleted ${deleted} image${deleted === 1 ? '' : 's'}`)
-      if (failed > 0) toastStore.error(`${failed} image(s) failed to delete`)
+      if (deleted > 0) toastStore.success(`Moved ${deleted} image${deleted === 1 ? '' : 's'} to Trash`)
+      if (failed > 0) toastStore.error(`${failed} image(s) failed`)
     } else {
       await explorerStore.deleteImage(item._id)
       selectedIds.value = selectedIds.value.filter((x) => x !== item._id)
-      toastStore.success('Image deleted')
+      toastStore.success('Moved image to Trash')
     }
+    trashStore.fetchTrash()
     closeModals()
   } catch (err) {
     modal.value.error = err.response?.data?.message || 'Delete failed'
@@ -1083,20 +861,33 @@ function handleLogout() { authStore.logout(); router.push('/login') }
 
 function onKeyDown(e) {
   if (e.key === 'Escape') {
-    if (inspectorImage.value) closeInspector()
+    if (tokensModalOpen.value) tokensModalOpen.value = false
+    else if (inspectorImage.value) closeInspector()
+    else if (replaceTarget.value) closeReplaceModal()
     else if (mobileSidebarOpen.value) mobileSidebarOpen.value = false
     else closeModals()
   }
 }
 
+watch(
+  () => route.params.folderId,
+  (newId, oldId) => {
+    if (newId !== oldId) {
+      syncFolderFromRoute(newId)
+    }
+  }
+)
+
 onMounted(async () => {
   window.addEventListener('keydown', onKeyDown)
-  await explorerStore.fetchContents()
-  await explorerStore.fetchAllFolders()
+  await Promise.all([
+    authStore.refreshProfile(),
+    trashStore.fetchTrash(),
+    syncFolderFromRoute(route.params.folderId, true),
+  ])
 })
 
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeyDown)
-  revokeReplacePreview()
 })
 </script>

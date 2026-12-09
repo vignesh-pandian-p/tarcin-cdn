@@ -31,6 +31,17 @@ const imageSchema = new mongoose.Schema({
         ref: 'Folder',
         default: null, // null = root
     },
+    isTrashed: {
+        type: Boolean,
+        default: false,
+    },
+    trashedAt: {
+        type: Date,
+        default: null,
+    },
 }, { timestamps: true });
+
+imageSchema.index({ userId: 1, folderId: 1, isTrashed: 1, createdAt: -1 });
+imageSchema.index({ isTrashed: 1, trashedAt: 1 });
 
 module.exports = mongoose.model('Image', imageSchema);

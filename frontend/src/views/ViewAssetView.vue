@@ -1,0 +1,103 @@
+<template>
+  <div class="admin-app">
+    <header class="app-topbar">
+      <div class="app-topbar-left">
+        <div class="app-topbar-brand" @click="router.push('/')">
+          <img src="/tarcin-cdn-logo.svg" alt="TarcinCDN" class="app-topbar-logo" />
+          <span>TarcinCDN</span>
+        </div>
+        <span class="admin-badge">Shared Asset</span>
+      </div>
+      <div v-if="image" class="app-topbar-right">
+        <button class="fm-copy-url-btn" @click="copyUrl">
+          <Check v-if="copied" :size="13" />
+          <Link2 v-else :size="13" />
+          {{ copied ? 'Copied!' : 'Copy CDN URL' }}
+        </button>
+        <a class="fm-btn fm-btn-primary fm-btn-sm" :href="getPreviewUrl(image)" :download="image.originalName" style="text-decoration:none">
+          <Download :size="13" /> Download
+        </a>
+      </div>
+    </header>
+
+    <main class="admin-body" style="max-width:980px;">
+      <div v-if="loading" class="fm-empty" style="min-height:360px;">
+        <Loader2 :size="28" class="spin" />
+        <p class="fm-empty-title">Loading asset...</p>
+      </div>
+
+      <div v-else-if="error" class="fm-empty" style="min-height:360px;">
+        <div class="fm-empty-icon"><AlertCircle :size="28" /></div>
+        <p class="fm-empty-title">Asset unavailable</p>
+        <p class="fm-empty-sub">{{ error }}</p>
+      </div>
+
+      <div v-else-if="image" style="background:var(--bg-surface); border:1px solid var(--border); border-radius:var(--radius-lg); overflow:hidden; box-shadow:var(--shadow);">
+        <div style="padding:16px 22px; border-bottom:1px solid var(--border); display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px;">
+          <div>
+            <h1 style="font-size:17px; color:var(--text);">{{ image.originalName }}</h1>
+            <div style="font-size:12.5px; color:var(--text-muted); margin-top:3px; display:flex; gap:10px; flex-wrap:wrap;">
+              <span class="fm-badge image">{{ getFormatLabel(image.mimeType) }}</span>
+              <span>{{ formatSize(image.size) }}</span>
+              <span>Updated {{ formatDate(image.updatedAt || image.createdAt) }}</span>
+            </div>
+          </div>
+          <div style="display:flex; align-items:center; gap:10px;">
+            <img v-if="qrDataUrl" :src="qrDataUrl" alt="QR Code" style="width:58px; height:58px; border:1px solid var(--border); border-radius:6px; padding:2px; background:#fff;" />
+          </div>
+        </div>
+
+        <div class="fm-checkerboard" style="padding:28px; display:flex; align-items:center; justify-content:center; min-height:340px;">
+          <img
+            :src="getPreviewUrl(image)"
+            :alt="image.originalName"
+            style="max-width:100%; max-height:70vh; object-fit:contain; border-radius:8px; box-shadow:var(--shadow);"
+          />
+        </div>
+      </div>
+    </main>
+  </div>
+</template>
+
+<script setup>
+import { ref, onMounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import QRCode from 'qrcode'
+import api from '../api/axios'
+import { useToastStore } from '../stores/toast'
+import { formatSize, formatDate, getPreviewUrl, getFormatLabel } from '../utils/format'
+import { Link2, Check, Download, Loader2, AlertCircle } from 'lucide-vue-next'
+
+const route = useRoute()
+const router = useRouter()
+const toastStore = useToastStore()
+
+const image = ref(null)
+const loading = ref(true)
+const error = ref('')
+const copied = ref(false)
+const qrDataUrl = ref('')
+
+function copyUrl() {
+  if (!image.value?.cdnUrl) return
+  navigator.clipboard.writeText(image.value.cdnUrl).then(() => {
+    copied.value = true
+    toastStore.success('Copied CDN URL')
+    setTimeout(() => (copied.value = false), 2200)
+  })
+}
+
+onMounted(async () => {
+  try {
+    const { data } = await api.get(`/images/public/${route.params.id}`)
+    image.value = data.image
+    if (data.image?.cdnUrl) {
+      qrDataUrl.value = await QRCode.toDataURL(data.image.cdnUrl, { width: 140, margin: 1 })
+    }
+  } catch (err) {
+    error.value = err.response?.data?.message || 'This asset does not exist or has been removed.'
+  } finally {
+    loading.value = false
+  }
+})
+</script>

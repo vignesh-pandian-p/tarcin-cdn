@@ -21,6 +21,7 @@
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.13.2",
     "multer": "^2.5.0",
+    "sharp": "^0.35.6",
     "uuid": "^13.0.2"
   },
   "devDependencies": {

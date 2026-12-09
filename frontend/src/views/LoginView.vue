@@ -141,7 +141,7 @@
           </a>
         </div>
         <p class="login-footer-copy">
-          © {{ new Date().getFullYear() }} Tarcin Robotic LLP · TarcinCDN v2
+          © {{ new Date().getFullYear() }} Tarcin Robotic LLP · TarcinCDN
         </p>
       </div>
     </div>
@@ -151,7 +151,7 @@
 
 <script setup>
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import api from '../api/axios'
 import {
@@ -160,6 +160,7 @@ import {
 } from 'lucide-vue-next'
 
 const router = useRouter()
+const route = useRoute()
 const authStore = useAuthStore()
 const form = ref({ email: '', password: '' })
 const error = ref('')
@@ -172,7 +173,9 @@ async function handleLogin() {
   try {
     const { data } = await api.post('/auth/login', form.value)
     authStore.setAuth(data.token, data.user)
-    router.push('/dashboard')
+    const redirectTarget = route.query?.redirect
+    const isSafe = typeof redirectTarget === 'string' && redirectTarget.startsWith('/') && !redirectTarget.startsWith('//')
+    router.push(isSafe ? redirectTarget : '/dashboard')
   } catch (err) {
     error.value = err.response?.data?.message || 'Login failed. Please try again.'
   } finally {
@@ -186,7 +189,7 @@ async function handleLogin() {
 .login-page {
   display: flex;
   min-height: 100vh;
-  font-family: 'Segoe UI', 'Plus Jakarta Sans', sans-serif;
+  font-family: 'Inter', 'Plus Jakarta Sans', system-ui, sans-serif;
 }
 
 /* ─── LEFT PANEL ─────────────────────────────────────────────────────────────  */
@@ -333,7 +336,7 @@ async function handleLogin() {
 /* ─── RIGHT PANEL ────────────────────────────────────────────────────────────  */
 .login-right {
   flex: 0.9;
-  background: #f3f6fb;
+  background: #f8fafc;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -417,7 +420,7 @@ async function handleLogin() {
   border-radius: 8px;
   background: #f8fafc;
   color: #0f172a;
-  font-family: 'Segoe UI', sans-serif;
+  font-family: 'Inter', system-ui, sans-serif;
   font-size: 13.5px;
   padding: 10px 38px 10px 36px;
   outline: none;
@@ -467,7 +470,7 @@ async function handleLogin() {
   color: #fff;
   border: none;
   border-radius: 9px;
-  font-family: 'Segoe UI', sans-serif;
+  font-family: 'Inter', system-ui, sans-serif;
   font-size: 14px;
   font-weight: 700;
   padding: 12px;
