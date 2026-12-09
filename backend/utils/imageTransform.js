@@ -1,10 +1,14 @@
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const sharp = require('sharp');
+const { resolveSafePath } = require('./fileSecurity');
 
 const ALLOWED_FORMATS = new Set(['webp', 'avif', 'jpeg', 'jpg', 'png']);
 const MAX_CONCURRENT_TRANSFORMS = 4;
 let activeTransforms = 0;
 const waitQueue = [];
+const inFlightTransforms = new Map();
 
 function acquireTransformSlot() {
     if (activeTransforms < MAX_CONCURRENT_TRANSFORMS) {
@@ -152,8 +156,85 @@ async function transformImageBuffer(sourceBuffer, opts) {
     }
 }
 
+function getTxCacheRoot(uploadsRoot) {
+    return path.resolve(uploadsRoot, '.tx-cache');
+}
+
+function getAssetTransformCacheDir(uploadsRoot, userId, filename) {
+    const cacheRoot = getTxCacheRoot(uploadsRoot);
+    return resolveSafePath(cacheRoot, String(userId), String(filename));
+}
+
+function getCachedTransformPath(uploadsRoot, userId, filename, stat, opts) {
+    const dir = getAssetTransformCacheDir(uploadsRoot, userId, filename);
+    const ext = opts.format === 'jpeg' ? 'jpg' : (opts.format || 'webp');
+    const key = `${opts.variant}-${stat.size}-${Math.floor(stat.mtimeMs)}.${ext}`;
+    return resolveSafePath(dir, key);
+}
+
+/**
+ * Serve a transformed image from on-disk cache if available; otherwise generate once and cache atomically.
+ */
+async function getOrCreateCachedTransform({ uploadsRoot, userId, filename, sourcePath, stat, opts }) {
+    const cachePath = getCachedTransformPath(uploadsRoot, userId, filename, stat, opts);
+    const contentType = opts.format === 'jpeg' ? 'image/jpeg' : `image/${opts.format || 'webp'}`;
+
+    try {
+        const cachedBuffer = await fs.promises.readFile(cachePath);
+        if (cachedBuffer && cachedBuffer.length > 0) {
+            return { buffer: cachedBuffer, contentType, cacheHit: true };
+        }
+    } catch {
+        // Cache miss
+    }
+
+    if (inFlightTransforms.has(cachePath)) {
+        return inFlightTransforms.get(cachePath);
+    }
+
+    const work = (async () => {
+        const sourceBuf = await fs.promises.readFile(sourcePath);
+        const result = await transformImageBuffer(sourceBuf, opts);
+
+        // Persist asynchronously-safe via atomic write + rename
+        try {
+            await fs.promises.mkdir(path.dirname(cachePath), { recursive: true });
+            const tmpPath = `${cachePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+            await fs.promises.writeFile(tmpPath, result.buffer);
+            await fs.promises.rename(tmpPath, cachePath);
+        } catch {
+            // Never fail serving an image if disk cache write fails
+        }
+
+        return { ...result, cacheHit: false };
+    })();
+
+    inFlightTransforms.set(cachePath, work);
+    try {
+        return await work;
+    } finally {
+        inFlightTransforms.delete(cachePath);
+    }
+}
+
+/**
+ * Remove all cached transformed variants for an asset (called on replace, restore, or permanent delete).
+ */
+async function invalidateTransformCache(uploadsRoot, userId, filename) {
+    if (!uploadsRoot || !userId || !filename) return;
+    try {
+        const dir = getAssetTransformCacheDir(uploadsRoot, userId, filename);
+        await fs.promises.rm(dir, { recursive: true, force: true });
+    } catch {
+        // Ignore invalid legacy path or missing cache
+    }
+}
+
 module.exports = {
     mimeFromExt,
     parseImageTransform,
     transformImageBuffer,
+    getCachedTransformPath,
+    getOrCreateCachedTransform,
+    invalidateTransformCache,
 };

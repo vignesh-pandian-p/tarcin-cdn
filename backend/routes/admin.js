@@ -24,7 +24,7 @@ router.use(authMiddleware, adminMiddleware);
 router.get('/users', async (req, res) => {
     try {
         const [users, usageStats] = await Promise.all([
-            User.find({}, '-password').sort({ createdAt: -1 }),
+            User.find({}, '-password').sort({ createdAt: -1 }).lean(),
             Image.aggregate([
                 {
                     $group: {

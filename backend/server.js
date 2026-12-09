@@ -7,7 +7,7 @@ const path = require('path');
 
 const { securityHeaders, createRateLimiter } = require('./middleware/security');
 const { resolveSafePath } = require('./utils/fileSecurity');
-const { mimeFromExt, parseImageTransform, transformImageBuffer } = require('./utils/imageTransform');
+const { mimeFromExt, parseImageTransform, getOrCreateCachedTransform } = require('./utils/imageTransform');
 const authRoutes = require('./routes/auth');
 const imageRoutes = require('./routes/images');
 const folderRoutes = require('./routes/folders');
@@ -52,17 +52,24 @@ app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 const UPLOADS_ROOT = path.resolve(__dirname, 'uploads');
 const MAX_TRANSFORM_SOURCE_BYTES = 25 * 1024 * 1024;
 
-function applyCdnSecurityHeaders(res) {
+function applyCdnSecurityHeaders(res, filePath = '') {
     res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    const ext = path.extname(filePath || '').toLowerCase();
+    if (ext === '.svg') {
+        res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+    } else {
+        res.setHeader('Content-Security-Policy', "default-src 'none'; media-src 'self'; style-src 'unsafe-inline'");
+    }
 }
 
 app.get('/cdn/:userId/:filename', async (req, res, next) => {
     try {
         const { userId, filename } = req.params;
-        if (!filename || filename.startsWith('.')) return next();
+        if (!userId || !filename || String(userId).startsWith('.') || String(filename).startsWith('.')) {
+            return res.status(404).end();
+        }
 
         const sourceMime = mimeFromExt(path.extname(filename));
         const transformOpts = parseImageTransform(req, sourceMime);
@@ -76,18 +83,25 @@ app.get('/cdn/:userId/:filename', async (req, res, next) => {
 
         const etag = `"${stat.size}-${Math.floor(stat.mtimeMs)}-${transformOpts.variant}"`;
         if (req.headers['if-none-match'] === etag) {
-            applyCdnSecurityHeaders(res);
+            applyCdnSecurityHeaders(res, filename);
             res.setHeader('ETag', etag);
             return res.status(304).end();
         }
 
-        const sourceBuf = await fs.promises.readFile(filePath);
-        const { buffer, contentType } = await transformImageBuffer(sourceBuf, transformOpts);
+        const { buffer, contentType, cacheHit } = await getOrCreateCachedTransform({
+            uploadsRoot: UPLOADS_ROOT,
+            userId,
+            filename,
+            sourcePath: filePath,
+            stat,
+            opts: transformOpts,
+        });
 
-        applyCdnSecurityHeaders(res);
+        applyCdnSecurityHeaders(res, filename);
         res.setHeader('Content-Type', contentType);
         res.setHeader('Content-Length', String(buffer.length));
         res.setHeader('ETag', etag);
+        res.setHeader('X-Transform-Cache', cacheHit ? 'HIT' : 'MISS');
         if (transformOpts.varyAccept) {
             res.setHeader('Vary', 'Accept');
         }
@@ -99,8 +113,9 @@ app.get('/cdn/:userId/:filename', async (req, res, next) => {
 });
 
 app.use('/cdn', express.static(UPLOADS_ROOT, {
-    setHeaders: (res) => {
-        applyCdnSecurityHeaders(res);
+    dotfiles: 'deny',
+    setHeaders: (res, filePath) => {
+        applyCdnSecurityHeaders(res, filePath);
     },
 }));
 

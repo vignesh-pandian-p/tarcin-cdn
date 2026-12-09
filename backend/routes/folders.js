@@ -68,7 +68,9 @@ router.get('/', authMiddleware, async (req, res) => {
             userId: req.user.userId,
             parentId: isRoot ? null : rawParentId,
             isTrashed: { $ne: true },
-        }).sort({ name: 1 });
+        })
+            .sort({ name: 1 })
+            .lean();
 
         res.json({ folders });
     } catch (err) {
@@ -82,7 +84,8 @@ router.get('/tree', authMiddleware, async (req, res) => {
     try {
         const folders = await Folder.find({ userId: req.user.userId, isTrashed: { $ne: true } })
             .sort({ name: 1 })
-            .select('_id name parentId createdAt updatedAt');
+            .select('_id name parentId createdAt updatedAt')
+            .lean();
         res.json({ folders });
     } catch (err) {
         console.error('Folder tree error:', err);
@@ -96,7 +99,7 @@ router.get('/:id', authMiddleware, async (req, res) => {
         if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
             return res.status(404).json({ message: 'Folder not found' });
         }
-        const folder = await Folder.findOne({ _id: req.params.id, userId: req.user.userId, isTrashed: { $ne: true } });
+        const folder = await Folder.findOne({ _id: req.params.id, userId: req.user.userId, isTrashed: { $ne: true } }).lean();
         if (!folder) return res.status(404).json({ message: 'Folder not found' });
         res.json({ folder });
     } catch (err) {

@@ -18,6 +18,11 @@ const imageSchema = new mongoose.Schema({
         type: String,
         required: true,
     },
+    assetType: {
+        type: String,
+        enum: ['image', 'video', 'audio', 'pdf', 'document'],
+        default: 'image',
+    },
     size: {
         type: Number,
         required: true,
@@ -42,6 +47,7 @@ const imageSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 imageSchema.index({ userId: 1, folderId: 1, isTrashed: 1, createdAt: -1 });
+imageSchema.index({ userId: 1, isTrashed: 1, updatedAt: -1, createdAt: -1 });
 imageSchema.index({ isTrashed: 1, trashedAt: 1 });
 
 module.exports = mongoose.model('Image', imageSchema);

@@ -4,6 +4,7 @@ const Folder = require('../models/Folder');
 const Image = require('../models/Image');
 const { resolveSafePath } = require('./fileSecurity');
 const { releaseUserQuota } = require('./quotaHelper');
+const { invalidateTransformCache } = require('./imageTransform');
 
 const UPLOADS_ROOT = path.resolve(__dirname, '..', 'uploads');
 
@@ -26,6 +27,7 @@ async function hardDeleteImageDoc(image) {
     } catch {
         // Ignore invalid legacy path
     }
+    await invalidateTransformCache(UPLOADS_ROOT, image.userId, image.filename);
 
     try {
         const AssetVersion = require('../models/AssetVersion');

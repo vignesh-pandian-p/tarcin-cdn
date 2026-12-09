@@ -1,6 +1,10 @@
 <template>
   <article class="asset-card" :class="{ selected }">
-    <div class="asset-card-media fm-checkerboard" @click="$emit('inspect', image)">
+    <div
+      class="asset-card-media"
+      :class="{ 'fm-checkerboard': isImage }"
+      @click="$emit('inspect', image)"
+    >
       <div class="asset-card-check" @click.stop="$emit('toggle-select', image._id)">
         <input
           type="checkbox"
@@ -13,11 +17,26 @@
 
       <span class="asset-card-format">{{ getFormatLabel(image.mimeType) }}</span>
 
-      <img :src="getPreviewUrl(image, { thumb: true })" :alt="image.originalName" loading="lazy" />
+      <img
+        v-if="isImage"
+        :src="getPreviewUrl(image, { thumb: true })"
+        :alt="image.originalName"
+        loading="lazy"
+        decoding="async"
+        class="asset-card-img"
+        :class="{ loaded: imgLoaded }"
+        @load="imgLoaded = true"
+      />
+      <FileTypeCard
+        v-else
+        :mime-type="image.mimeType"
+        :filename="image.originalName"
+        :asset-type="image.assetType"
+      />
 
       <div class="asset-card-hover-inspect">
         <span class="asset-card-inspect-pill">
-          <Maximize2 :size="12" /> Preview
+          <Maximize2 :size="12" /> {{ isImage ? 'Preview' : 'Open' }}
         </span>
       </div>
     </div>
@@ -61,14 +80,23 @@
 </template>
 
 <script setup>
+import { ref, computed, watch } from 'vue'
 import { Maximize2, Check, Link2, RefreshCw, Pencil, FolderInput, Trash2 } from 'lucide-vue-next'
-import { formatSize, formatDate, getPreviewUrl, getFormatLabel } from '../utils/format'
+import FileTypeCard from './FileTypeCard.vue'
+import { formatSize, formatDate, getPreviewUrl, getFormatLabel, isImageAsset } from '../utils/format'
 
-defineProps({
+const props = defineProps({
   image: { type: Object, required: true },
   selected: { type: Boolean, default: false },
   copied: { type: Boolean, default: false },
 })
 
 defineEmits(['inspect', 'toggle-select', 'copy', 'replace', 'rename', 'move', 'delete'])
+
+const imgLoaded = ref(false)
+const isImage = computed(() => isImageAsset(props.image))
+
+watch(() => props.image?.updatedAt, () => {
+  imgLoaded.value = false
+})
 </script>

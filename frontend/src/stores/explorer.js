@@ -7,6 +7,13 @@ export const useExplorerStore = defineStore('explorer', () => {
     // Current location
     const currentFolderId = ref(null) // null = root
     const breadcrumb = ref([]) // [{ _id, name }, ...]
+    const viewSection = ref('files') // 'files' | 'recent'
+    const sidebarCollapsed = ref(localStorage.getItem('cdn_sidebar_collapsed') === 'true')
+
+    function toggleSidebarCollapsed() {
+        sidebarCollapsed.value = !sidebarCollapsed.value
+        localStorage.setItem('cdn_sidebar_collapsed', String(sidebarCollapsed.value))
+    }
 
     // Contents of current location
     const folders = ref([])
@@ -40,7 +47,8 @@ export const useExplorerStore = defineStore('explorer', () => {
                 if (visited.has(id)) continue
                 visited.add(id)
                 const pathLabel = parentPath ? `${parentPath} / ${folder.name}` : folder.name
-                result.push({ ...folder, depth, pathLabel })
+                const hasChildren = (byParent.get(id) || []).length > 0
+                result.push({ ...folder, depth, pathLabel, hasChildren })
                 walk(id, depth + 1, pathLabel)
             }
         }
@@ -70,6 +78,7 @@ export const useExplorerStore = defineStore('explorer', () => {
 
     // Navigate to root (null) or any folder (including deep tree jumps)
     async function navigateTo(folderId, folderName) {
+        viewSection.value = 'files'
         if (!folderId) {
             currentFolderId.value = null
             breadcrumb.value = []
@@ -78,6 +87,24 @@ export const useExplorerStore = defineStore('explorer', () => {
             breadcrumb.value = buildBreadcrumb(folderId, folderName)
         }
         await fetchContents()
+    }
+
+    async function fetchRecent() {
+        viewSection.value = 'recent'
+        currentFolderId.value = null
+        breadcrumb.value = []
+        loading.value = true
+        error.value = ''
+        try {
+            const res = await api.get('/images', { params: { recent: 'true' } })
+            folders.value = []
+            images.value = res.data.images || []
+        } catch (err) {
+            error.value = 'Failed to load recent files'
+            console.error(err)
+        } finally {
+            loading.value = false
+        }
     }
 
     async function fetchContents() {
@@ -217,8 +244,9 @@ export const useExplorerStore = defineStore('explorer', () => {
     }
 
     return {
-        currentFolderId, breadcrumb, folders, images, loading, error, allFolders, foldersLoaded, flattenedFolders, isEmpty,
-        hasFolder, navigateTo, fetchContents, fetchAllFolders,
+        currentFolderId, breadcrumb, viewSection, sidebarCollapsed, toggleSidebarCollapsed,
+        folders, images, loading, error, allFolders, foldersLoaded, flattenedFolders, isEmpty,
+        hasFolder, navigateTo, fetchContents, fetchRecent, fetchAllFolders,
         createFolder, renameFolder, deleteFolder,
         uploadImage, renameImage, replaceImage, moveImage, deleteImage,
         bulkMoveImages, bulkDeleteImages,

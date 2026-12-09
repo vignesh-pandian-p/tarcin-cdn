@@ -9,17 +9,19 @@ const Image = require('../models/Image');
 const Folder = require('../models/Folder');
 const AssetVersion = require('../models/AssetVersion');
 const {
-    ALLOWED_IMAGE_TYPES,
+    ALLOWED_FILE_TYPES,
+    normalizeUploadMime,
     resolveSafePath,
     matchesMagicBytes,
     sanitizeSvgFile,
 } = require('../utils/fileSecurity');
 const { reserveUserQuota, releaseUserQuota } = require('../utils/quotaHelper');
 const { hardDeleteImageDoc, releaseQuotaSafely } = require('../utils/trashHelper');
+const { invalidateTransformCache } = require('../utils/imageTransform');
 
 const router = express.Router();
 
-const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024;
+const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024;
 const UPLOADS_ROOT = path.resolve(__dirname, '..', 'uploads');
 
 function getUserUploadDir(userId) {
@@ -96,9 +98,10 @@ const replaceStorage = multer.diskStorage({
 });
 
 const fileFilter = (req, file, cb) => {
-    const typeInfo = ALLOWED_IMAGE_TYPES[file.mimetype];
+    const normalizedMime = normalizeUploadMime(file.mimetype, file.originalname);
+    const typeInfo = ALLOWED_FILE_TYPES[normalizedMime];
     if (!typeInfo) {
-        return cb(new Error('Only image files are allowed'), false);
+        return cb(new Error('Unsupported file type. Allowed: Images, PDF, Docs, Videos, and Audio.'), false);
     }
     const ext = path.extname(file.originalname || '').toLowerCase();
     if (!typeInfo.extensions.includes(ext)) {
@@ -107,20 +110,22 @@ const fileFilter = (req, file, cb) => {
             false
         );
     }
+    file.normalizedMimeType = normalizedMime;
     return cb(null, true);
 };
 
 // Strict file filter for replacement: must match the existing asset's MIME type and valid extension
 const replaceFileFilter = (req, file, cb) => {
-    const expectedMime = req.existingImage?.mimeType;
-    const typeInfo = ALLOWED_IMAGE_TYPES[expectedMime];
+    const expectedMime = normalizeUploadMime(req.existingImage?.mimeType, req.existingImage?.originalName);
+    const incomingMime = normalizeUploadMime(file.mimetype, file.originalname);
+    const typeInfo = ALLOWED_FILE_TYPES[expectedMime];
 
     if (!typeInfo) {
-        return cb(new Error(`Unsupported target image type: ${expectedMime}`), false);
+        return cb(new Error(`Unsupported target asset type: ${expectedMime}`), false);
     }
 
-    if (file.mimetype !== expectedMime) {
-        const receivedLabel = ALLOWED_IMAGE_TYPES[file.mimetype]?.label || file.mimetype;
+    if (incomingMime !== expectedMime) {
+        const receivedLabel = ALLOWED_FILE_TYPES[incomingMime]?.label || incomingMime;
         return cb(
             new Error(`File type mismatch: this asset is ${typeInfo.label} (${expectedMime}) and cannot be replaced with ${receivedLabel}.`),
             false
@@ -135,16 +140,17 @@ const replaceFileFilter = (req, file, cb) => {
         );
     }
 
+    file.normalizedMimeType = incomingMime;
     return cb(null, true);
 };
 
 async function verifyAndSanitizeUploadedFile(filePath, mimeType, originalSize) {
-    const typeInfo = ALLOWED_IMAGE_TYPES[mimeType];
+    const typeInfo = ALLOWED_FILE_TYPES[mimeType];
     const validContent = await matchesMagicBytes(filePath, mimeType);
     if (!validContent) {
         return {
             ok: false,
-            message: `Invalid file content: uploaded file is not a valid ${typeInfo?.label || mimeType} image.`,
+            message: `Invalid file content: uploaded file is not a valid ${typeInfo?.label || mimeType} file.`,
         };
     }
 
@@ -192,7 +198,7 @@ function makeUploadMiddleware(multerInstance) {
         multerInstance.single('image')(req, res, (err) => {
             if (err) {
                 if (err.code === 'LIMIT_FILE_SIZE') {
-                    return res.status(413).json({ message: 'File too large. Maximum size is 20 MB.' });
+                    return res.status(413).json({ message: 'File too large. Maximum size is 50 MB.' });
                 }
                 return res.status(400).json({ message: err.message || 'Upload error' });
             }
@@ -225,14 +231,17 @@ router.post('/upload', authMiddleware, uploadMiddleware, async (req, res) => {
     const uploadedPath = req.file?.path;
     let saved = false;
     try {
-        if (!req.file) return res.status(400).json({ message: 'No image file provided' });
+        if (!req.file) return res.status(400).json({ message: 'No file provided' });
 
         const folderCheck = await resolveOwnedFolderId(req.body.folderId, req.user.userId);
         if (folderCheck.status) {
             return res.status(folderCheck.status).json({ message: folderCheck.message });
         }
 
-        const verified = await verifyAndSanitizeUploadedFile(uploadedPath, req.file.mimetype, req.file.size);
+        const effectiveMime = req.file.normalizedMimeType || normalizeUploadMime(req.file.mimetype, req.file.originalname);
+        const typeInfo = ALLOWED_FILE_TYPES[effectiveMime];
+
+        const verified = await verifyAndSanitizeUploadedFile(uploadedPath, effectiveMime, req.file.size);
         if (!verified.ok) {
             return res.status(400).json({ message: verified.message });
         }
@@ -251,7 +260,8 @@ router.post('/upload', authMiddleware, uploadMiddleware, async (req, res) => {
             userId: req.user.userId,
             filename: req.file.filename,
             originalName: req.file.originalname,
-            mimeType: req.file.mimetype,
+            mimeType: effectiveMime,
+            assetType: typeInfo?.category || 'image',
             size: verified.size,
             cdnUrl,
             folderId: folderCheck.folderId,
@@ -265,12 +275,13 @@ router.post('/upload', authMiddleware, uploadMiddleware, async (req, res) => {
         saved = true;
 
         res.status(201).json({
-            message: 'Image uploaded successfully',
+            message: 'Asset uploaded successfully',
             image: {
                 _id: image._id,
                 filename: image.filename,
                 originalName: image.originalName,
                 mimeType: image.mimeType,
+                assetType: image.assetType,
                 size: image.size,
                 cdnUrl: image.cdnUrl,
                 folderId: image.folderId,
@@ -301,7 +312,9 @@ router.get('/public/:id', async (req, res) => {
         const image = await Image.findOne({
             _id: req.params.id,
             isTrashed: { $ne: true },
-        }).select('_id originalName mimeType size cdnUrl createdAt updatedAt');
+        })
+            .select('_id originalName mimeType assetType size cdnUrl createdAt updatedAt')
+            .lean();
 
         if (!image) return res.status(404).json({ message: 'Image not found' });
         res.json({ image });
@@ -311,9 +324,20 @@ router.get('/public/:id', async (req, res) => {
     }
 });
 
-// GET /api/images?folderId=  (null/missing = root)
+// GET /api/images?folderId=  or  ?recent=true
 router.get('/', authMiddleware, async (req, res) => {
     try {
+        if (req.query.recent === 'true') {
+            const images = await Image.find({
+                userId: req.user.userId,
+                isTrashed: { $ne: true },
+            })
+                .sort({ updatedAt: -1, createdAt: -1 })
+                .limit(48)
+                .lean();
+            return res.json({ images });
+        }
+
         const rawFolderId = req.query.folderId;
         const isRoot = rawFolderId === undefined || rawFolderId === 'null' || rawFolderId === '';
         if (!isRoot && !mongoose.Types.ObjectId.isValid(rawFolderId)) {
@@ -325,7 +349,7 @@ router.get('/', authMiddleware, async (req, res) => {
             folderId: isRoot ? null : rawFolderId,
             isTrashed: { $ne: true },
         };
-        const images = await Image.find(filter).sort({ createdAt: -1 });
+        const images = await Image.find(filter).sort({ createdAt: -1 }).lean();
         res.json({ images });
     } catch (err) {
         console.error('List images error:', err);
@@ -342,7 +366,8 @@ router.put('/:id/replace', authMiddleware, loadTargetImage, replaceUploadMiddlew
         }
 
         const existingImage = req.existingImage;
-        const verified = await verifyAndSanitizeUploadedFile(tempPath, existingImage.mimeType, req.file.size);
+        const targetMime = normalizeUploadMime(existingImage.mimeType, existingImage.originalName);
+        const verified = await verifyAndSanitizeUploadedFile(tempPath, targetMime, req.file.size);
         if (!verified.ok) {
             return res.status(400).json({ message: verified.message });
         }
@@ -366,6 +391,7 @@ router.put('/:id/replace', authMiddleware, loadTargetImage, replaceUploadMiddlew
 
         await archiveLiveAssetAsVersion(existingImage, 'Replaced via dashboard');
         await fs.promises.rename(tempPath, targetPath);
+        await invalidateTransformCache(UPLOADS_ROOT, existingImage.userId, existingImage.filename);
 
         const keepOriginalName = req.body.keepOriginalName !== 'false';
         if (!keepOriginalName && req.file.originalname) {
@@ -397,7 +423,9 @@ router.get('/:id/versions', authMiddleware, loadTargetImage, async (req, res) =>
         const versions = await AssetVersion.find({
             assetId: req.existingImage._id,
             userId: req.user.userId,
-        }).sort({ versionNumber: -1 });
+        })
+            .sort({ versionNumber: -1 })
+            .lean();
         res.json({ versions });
     } catch (err) {
         console.error('List versions error:', err);
@@ -429,6 +457,7 @@ router.post('/:id/versions/:versionId/restore', authMiddleware, loadTargetImage,
         await archiveLiveAssetAsVersion(existingImage, `Archived before restoring v${ver.versionNumber}`);
         const livePath = resolveSafePath(getUserUploadDir(existingImage.userId), existingImage.filename);
         await fs.promises.rename(verPath, livePath);
+        await invalidateTransformCache(UPLOADS_ROOT, existingImage.userId, existingImage.filename);
 
         existingImage.size = ver.size;
         existingImage.originalName = ver.originalName;

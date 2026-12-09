@@ -47,12 +47,35 @@
           </div>
         </div>
 
-        <div class="fm-checkerboard" style="padding:28px; display:flex; align-items:center; justify-content:center; min-height:340px;">
+        <div :class="{ 'fm-checkerboard': category === 'image' }" style="padding:28px; display:flex; align-items:center; justify-content:center; min-height:340px;">
           <img
+            v-if="category === 'image'"
             :src="getPreviewUrl(image)"
             :alt="image.originalName"
             style="max-width:100%; max-height:70vh; object-fit:contain; border-radius:8px; box-shadow:var(--shadow);"
           />
+          <video
+            v-else-if="category === 'video'"
+            :src="getPreviewUrl(image)"
+            controls
+            preload="metadata"
+            style="max-width:100%; max-height:70vh; border-radius:8px; background:#0f172a;"
+          ></video>
+          <div v-else-if="category === 'audio'" style="width:100%; max-width:420px; display:flex; flex-direction:column; align-items:center; gap:16px;">
+            <div style="width:160px; height:120px; border-radius:12px; overflow:hidden; border:1px solid var(--border);">
+              <FileTypeCard :mime-type="image.mimeType" :filename="image.originalName" :asset-type="image.assetType" />
+            </div>
+            <audio :src="getPreviewUrl(image)" controls style="width:100%;"></audio>
+          </div>
+          <iframe
+            v-else-if="category === 'pdf'"
+            :src="getPreviewUrl(image)"
+            :title="image.originalName"
+            style="width:100%; height:70vh; border:none; border-radius:8px; background:#fff;"
+          ></iframe>
+          <div v-else style="width:240px; height:180px; border-radius:12px; overflow:hidden; border:1px solid var(--border);">
+            <FileTypeCard :mime-type="image.mimeType" :filename="image.originalName" :asset-type="image.assetType" />
+          </div>
         </div>
       </div>
     </main>
@@ -60,12 +83,12 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import QRCode from 'qrcode'
 import api from '../api/axios'
 import { useToastStore } from '../stores/toast'
-import { formatSize, formatDate, getPreviewUrl, getFormatLabel } from '../utils/format'
+import FileTypeCard from '../components/FileTypeCard.vue'
+import { formatSize, formatDate, getPreviewUrl, getFormatLabel, getAssetCategory } from '../utils/format'
 import { Link2, Check, Download, Loader2, AlertCircle } from 'lucide-vue-next'
 
 const route = useRoute()
@@ -77,6 +100,7 @@ const loading = ref(true)
 const error = ref('')
 const copied = ref(false)
 const qrDataUrl = ref('')
+const category = computed(() => getAssetCategory(image.value))
 
 function copyUrl() {
   if (!image.value?.cdnUrl) return
@@ -92,6 +116,7 @@ onMounted(async () => {
     const { data } = await api.get(`/images/public/${route.params.id}`)
     image.value = data.image
     if (data.image?.cdnUrl) {
+      const QRCode = (await import('qrcode')).default
       qrDataUrl.value = await QRCode.toDataURL(data.image.cdnUrl, { width: 140, margin: 1 })
     }
   } catch (err) {

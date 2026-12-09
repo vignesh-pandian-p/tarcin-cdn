@@ -12,6 +12,7 @@
     <div class="fm-body">
       <FolderSidebar
         :open="mobileSidebarOpen"
+        :collapsed="explorerStore.sidebarCollapsed"
         :folders="explorerStore.flattenedFolders"
         :current-folder-id="null"
         :is-trash-active="true"
@@ -22,9 +23,11 @@
         :used-bytes="authStore.user?.usedBytes || 0"
         :quota-bytes="authStore.user?.quotaBytes || 524288000"
         @close="mobileSidebarOpen = false"
+        @toggle-collapse="explorerStore.toggleSidebarCollapsed()"
         @upload="router.push('/dashboard')"
         @new-folder="router.push('/dashboard')"
         @select-folder="(fid) => router.push(fid ? `/dashboard/${fid}` : '/dashboard')"
+        @open-recent="router.push('/dashboard?view=recent')"
         @open-trash="mobileSidebarOpen = false"
       />
 
@@ -102,7 +105,10 @@
 
                 <tr v-for="img in trashStore.images" :key="img._id" class="fm-table-row">
                   <td class="fm-name-cell" style="cursor:default">
-                    <div class="fm-detail-thumb"><img :src="getPreviewUrl(img, { thumb: true })" :alt="img.originalName" /></div>
+                    <div class="fm-detail-thumb">
+                      <img v-if="isImageAsset(img)" :src="getPreviewUrl(img, { thumb: true })" :alt="img.originalName" />
+                      <FileTypeCard v-else :mime-type="img.mimeType" :filename="img.originalName" :asset-type="img.assetType" compact />
+                    </div>
                     {{ img.originalName }}
                   </td>
                   <td><span class="fm-badge image">{{ getFormatLabel(img.mimeType) }}</span></td>
@@ -173,7 +179,8 @@ import { useToastStore } from '../stores/toast'
 import AppTopbar from '../components/AppTopbar.vue'
 import FolderSidebar from '../components/FolderSidebar.vue'
 import FolderIcon from '../components/FolderIcon.vue'
-import { formatSize, formatDate, getPreviewUrl, getFormatLabel } from '../utils/format'
+import FileTypeCard from '../components/FileTypeCard.vue'
+import { formatSize, formatDate, getPreviewUrl, getFormatLabel, isImageAsset } from '../utils/format'
 import { Trash2, ArrowLeft, RotateCcw, Loader2 } from 'lucide-vue-next'
 
 const router = useRouter()
