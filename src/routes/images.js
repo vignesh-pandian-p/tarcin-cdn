@@ -309,7 +309,7 @@ router.post('/:id/access', authMiddleware, async (req, res) => {
         const asset = await Asset.findByIdAndUpdate(
             req.params.id,
             { $set: { lastAccessedAt: Date.now() } },
-            { new: true }
+            { returnDocument: 'after' }
         ).lean();
         if (!asset) {
             return res.status(404).json({ message: 'Asset not found' });

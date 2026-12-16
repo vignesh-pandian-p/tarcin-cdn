@@ -70,7 +70,7 @@ router.patch('/config', async (req, res) => {
         const doc = await StorageConfig.findOneAndUpdate(
             { key: 'default' },
             { $setOnInsert: { key: 'default' } },
-            { upsert: true, new: true }
+            { upsert: true, returnDocument: 'after' }
         );
 
         const { enabledProviders, defaultProvider, s3, gdrive } = req.body || {};

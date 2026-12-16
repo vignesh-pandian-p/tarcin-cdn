@@ -193,7 +193,7 @@ router.put(
             const updated = await UploadSession.findOneAndUpdate(
                 { _id: session._id },
                 { $addToSet: { uploadedChunks: index } },
-                { new: true }
+                { returnDocument: 'after' }
             ).lean();
 
             res.json({

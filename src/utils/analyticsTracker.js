@@ -31,7 +31,7 @@ async function trackAssetView({ app, assetId, userId, filename, eventId }) {
     const asset = await Asset.findOneAndUpdate(
         filter,
         { $inc: { views: 1 }, $set: { lastAccessedAt: new Date() } },
-        { new: true }
+        { returnDocument: 'after' }
     );
 
     if (asset) emitAssetViewed(app, asset);

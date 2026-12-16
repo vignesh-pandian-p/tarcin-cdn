@@ -112,7 +112,7 @@ router.delete('/:id', authMiddleware, async (req, res) => {
         const notification = await Notification.findOneAndUpdate(
             { _id: req.params.id, userId: req.user.userId },
             { $set: { deleted: true } },
-            { new: true }
+            { returnDocument: 'after' }
         );
         if (!notification) return res.status(404).json({ message: 'Not found' });
         res.json({ message: 'Notification deleted' });
