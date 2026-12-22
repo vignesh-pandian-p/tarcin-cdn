@@ -21,7 +21,9 @@
             <div class="fm-replace-meta">
               <div class="fm-replace-name" :title="targetImage.originalName">{{ targetImage.originalName }}</div>
               <div class="fm-replace-badges">
-                <span class="fm-badge image">{{ expectedTypeInfo?.label || targetImage.mimeType }} only</span>
+                <span class="fm-badge image">
+                  {{ isTargetConvertible ? `Source: ${expectedTypeInfo?.label}` : `${expectedTypeInfo?.label || targetImage.mimeType} only` }}
+                </span>
                 <span>{{ formatSize(targetImage.size || 0) }}</span>
               </div>
             </div>
@@ -50,25 +52,41 @@
             @drop.prevent="handleDrop"
           >
             <Upload :size="22" />
-            <div class="fm-replace-dropzone-title">Click or drag a {{ expectedTypeInfo?.label }} file here</div>
+            <div class="fm-replace-dropzone-title">
+              {{ isTargetConvertible ? 'Click or drag a PNG, JPEG, or WebP file here' : `Click or drag a ${expectedTypeInfo?.label} file here` }}
+            </div>
             <div class="fm-replace-dropzone-sub">
-              Strict type lock: only {{ expectedTypeInfo?.extensions.join(' / ') }} files up to 50 MB are allowed
+              <template v-if="isTargetConvertible">
+                Source is {{ expectedTypeInfo?.label }} — PNG, JPEG, or WebP will auto-convert to {{ expectedTypeInfo?.label }} (max 50 MB)
+              </template>
+              <template v-else>
+                Strict type lock: only {{ expectedTypeInfo?.extensions.join(' / ') }} files up to 50 MB are allowed
+              </template>
             </div>
           </div>
 
-          <div v-else class="fm-replace-new">
-            <div class="fm-replace-thumb">
-              <img v-if="isTargetImage" :src="previewUrl" :alt="selectedFile.name" />
-              <FileTypeCard v-else :mime-type="targetImage.mimeType" :filename="selectedFile.name" :asset-type="targetImage.assetType" compact />
-            </div>
-            <div class="fm-replace-meta">
-              <div class="fm-replace-name" :title="selectedFile.name">{{ selectedFile.name }}</div>
-              <div class="fm-replace-badges">
-                <span>{{ formatSize(targetImage.size || 0) }} → <strong>{{ formatSize(selectedFile.size) }}</strong></span>
+          <template v-else>
+            <div class="fm-replace-new">
+              <div class="fm-replace-thumb">
+                <img v-if="isTargetImage" :src="previewUrl" :alt="selectedFile.name" />
+                <FileTypeCard v-else :mime-type="targetImage.mimeType" :filename="selectedFile.name" :asset-type="targetImage.assetType" compact />
               </div>
+              <div class="fm-replace-meta">
+                <div class="fm-replace-name" :title="selectedFile.name">{{ selectedFile.name }}</div>
+                <div class="fm-replace-badges">
+                  <span>{{ formatSize(targetImage.size || 0) }} → <strong>{{ formatSize(selectedFile.size) }}</strong></span>
+                </div>
+              </div>
+              <button type="button" class="fm-btn fm-btn-ghost fm-btn-sm" @click="triggerPicker" :disabled="loading">Change</button>
             </div>
-            <button type="button" class="fm-btn fm-btn-ghost fm-btn-sm" @click="triggerPicker" :disabled="loading">Change</button>
-          </div>
+
+            <div v-if="willAutoConvert" class="fm-replace-convert-note">
+              <RefreshCw :size="12" style="flex-shrink:0" />
+              <span>
+                Will convert <strong>{{ selectedFileLabel }}</strong> → <strong>{{ expectedTypeInfo?.label }}</strong> internally to keep your CDN URL working{{ targetMime === 'image/jpeg' ? ' (transparent areas become white)' : '' }}.
+              </span>
+            </div>
+          </template>
 
           <label class="fm-replace-checkbox">
             <input type="checkbox" v-model="keepOriginalName" :disabled="loading" />
@@ -127,7 +145,7 @@
         <div class="fm-modal-footer">
           <button class="fm-btn fm-btn-ghost" @click="$emit('close')" :disabled="loading">Cancel</button>
           <button class="fm-btn fm-btn-primary" @click="submit" :disabled="loading || !selectedFile">
-            <Loader2 v-if="loading" :size="13" class="spin" /> Replace Asset
+            <Loader2 v-if="loading" :size="13" class="spin" /> {{ willAutoConvert ? `Convert to ${expectedTypeInfo?.label} & Replace` : 'Replace Asset' }}
           </button>
         </div>
       </div>
@@ -143,8 +161,8 @@ import api from '../api/axios'
 import { useToastStore } from '../stores/toast'
 import { useAuthStore } from '../stores/auth'
 import {
-  ALLOWED_FILE_TYPES, normalizeClientMime, getFileExtension,
-  isImageAsset, formatSize, formatDate, getPreviewUrl
+  ALLOWED_FILE_TYPES, CONVERTIBLE_IMAGE_MIMES, isConvertibleImageMime,
+  normalizeClientMime, getFileExtension, isImageAsset, formatSize, formatDate, getPreviewUrl
 } from '../utils/format'
 
 const props = defineProps({
@@ -169,12 +187,25 @@ const versions = ref([])
 const versionsLoading = ref(false)
 const versionBusyId = ref(null)
 
-const expectedTypeInfo = computed(() => ALLOWED_FILE_TYPES[props.targetImage?.mimeType] || null)
+const targetMime = computed(() =>
+  props.targetImage ? normalizeClientMime({ name: props.targetImage.originalName || '', type: props.targetImage.mimeType || '' }) : ''
+)
+const expectedTypeInfo = computed(() => ALLOWED_FILE_TYPES[targetMime.value] || null)
+const isTargetConvertible = computed(() => isConvertibleImageMime(targetMime.value))
 const expectedAccept = computed(() => {
+  if (isTargetConvertible.value) {
+    const exts = CONVERTIBLE_IMAGE_MIMES.flatMap((m) => ALLOWED_FILE_TYPES[m]?.extensions || [])
+    return [...CONVERTIBLE_IMAGE_MIMES, ...exts].join(',')
+  }
   const exts = expectedTypeInfo.value?.extensions?.join(',') || ''
-  return [props.targetImage?.mimeType, exts].filter(Boolean).join(',')
+  return [targetMime.value, exts].filter(Boolean).join(',')
 })
 const isTargetImage = computed(() => isImageAsset(props.targetImage))
+const selectedFileMime = computed(() => (selectedFile.value ? normalizeClientMime(selectedFile.value) : ''))
+const selectedFileLabel = computed(() => ALLOWED_FILE_TYPES[selectedFileMime.value]?.label || selectedFileMime.value)
+const willAutoConvert = computed(() =>
+  Boolean(selectedFile.value && isTargetConvertible.value && selectedFileMime.value && selectedFileMime.value !== targetMime.value)
+)
 
 function revokePreview() {
   if (previewUrl.value) {
@@ -223,19 +254,23 @@ function triggerPicker() {
 }
 
 function validateFile(file, target) {
-  const expectedMime = target?.mimeType
+  const expectedMime = normalizeClientMime({ name: target?.originalName || '', type: target?.mimeType || '' })
   const typeInfo = ALLOWED_FILE_TYPES[expectedMime]
   if (!typeInfo) return `Unsupported target asset type: ${expectedMime || 'unknown'}`
 
   const incomingMime = normalizeClientMime(file)
-  if (incomingMime !== expectedMime) {
-    const receivedLabel = ALLOWED_FILE_TYPES[incomingMime]?.label || incomingMime || 'unknown type'
+  const incomingInfo = ALLOWED_FILE_TYPES[incomingMime]
+  const sameType = incomingMime === expectedMime
+  const canAutoConvert = isConvertibleImageMime(expectedMime) && isConvertibleImageMime(incomingMime)
+
+  if (!sameType && !canAutoConvert) {
+    const receivedLabel = incomingInfo?.label || incomingMime || 'unknown type'
     return `File type mismatch: this asset is ${typeInfo.label} (${expectedMime}) and cannot be replaced with ${receivedLabel}.`
   }
 
   const ext = getFileExtension(file.name)
-  if (!typeInfo.extensions.includes(ext)) {
-    return `Invalid extension: expected ${typeInfo.extensions.join(' or ')} for ${typeInfo.label} assets.`
+  if (!incomingInfo?.extensions?.includes(ext)) {
+    return `Invalid extension: expected ${incomingInfo?.extensions?.join(' or ') || typeInfo.extensions.join(' or ')} for ${incomingInfo?.label || typeInfo.label} files.`
   }
 
   if (file.size > 50 * 1024 * 1024) {

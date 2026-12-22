@@ -781,8 +781,12 @@ async function submitReplaceImage({ imageId, file, keepOriginalName }) {
   replaceLoading.value = true
   replaceError.value = ''
   try {
-    await explorerStore.replaceImage(imageId, file, keepOriginalName)
-    toastStore.success('Asset replaced (CDN URL preserved)')
+    const res = await explorerStore.replaceImage(imageId, file, keepOriginalName)
+    if (res?.converted) {
+      toastStore.success(`Asset replaced & converted (${res.converted.fromLabel} → ${res.converted.toLabel})`)
+    } else {
+      toastStore.success('Asset replaced (CDN URL preserved)')
+    }
     closeReplaceModal()
   } catch (err) {
     replaceError.value = err.response?.data?.message || 'Replace failed'

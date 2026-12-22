@@ -17,7 +17,11 @@ const {
 } = require('../utils/fileSecurity');
 const { reserveUserQuota, releaseUserQuota } = require('../utils/quotaHelper');
 const { hardDeleteImageDoc, releaseQuotaSafely } = require('../utils/trashHelper');
-const { invalidateTransformCache } = require('../utils/imageTransform');
+const {
+    invalidateTransformCache,
+    isConvertibleImageMime,
+    convertImageToTargetFormat,
+} = require('../utils/imageTransform');
 
 const router = express.Router();
 
@@ -114,18 +118,22 @@ const fileFilter = (req, file, cb) => {
     return cb(null, true);
 };
 
-// Strict file filter for replacement: must match the existing asset's MIME type and valid extension
+// Replace filter: requires exact MIME match, except PNG/JPEG/WebP which auto-convert to match source asset
 const replaceFileFilter = (req, file, cb) => {
     const expectedMime = normalizeUploadMime(req.existingImage?.mimeType, req.existingImage?.originalName);
     const incomingMime = normalizeUploadMime(file.mimetype, file.originalname);
     const typeInfo = ALLOWED_FILE_TYPES[expectedMime];
+    const incomingTypeInfo = ALLOWED_FILE_TYPES[incomingMime];
 
     if (!typeInfo) {
         return cb(new Error(`Unsupported target asset type: ${expectedMime}`), false);
     }
 
-    if (incomingMime !== expectedMime) {
-        const receivedLabel = ALLOWED_FILE_TYPES[incomingMime]?.label || incomingMime;
+    const sameType = incomingMime === expectedMime;
+    const canAutoConvert = isConvertibleImageMime(expectedMime) && isConvertibleImageMime(incomingMime);
+
+    if (!sameType && !canAutoConvert) {
+        const receivedLabel = incomingTypeInfo?.label || incomingMime;
         return cb(
             new Error(`File type mismatch: this asset is ${typeInfo.label} (${expectedMime}) and cannot be replaced with ${receivedLabel}.`),
             false
@@ -133,9 +141,9 @@ const replaceFileFilter = (req, file, cb) => {
     }
 
     const ext = path.extname(file.originalname || '').toLowerCase();
-    if (!typeInfo.extensions.includes(ext)) {
+    if (!incomingTypeInfo?.extensions.includes(ext)) {
         return cb(
-            new Error(`File extension mismatch: expected ${typeInfo.extensions.join(' or ')} for ${typeInfo.label} assets.`),
+            new Error(`File extension mismatch: expected ${incomingTypeInfo?.extensions.join(' or ') || expectedMime} for ${incomingTypeInfo?.label || incomingMime} assets.`),
             false
         );
     }
@@ -360,6 +368,7 @@ router.get('/', authMiddleware, async (req, res) => {
 // PUT /api/images/:id/replace — Replace image asset in-place (keeps exact same cdnUrl, archives previous version)
 router.put('/:id/replace', authMiddleware, loadTargetImage, replaceUploadMiddleware, async (req, res) => {
     const tempPath = req.file?.path;
+    let convertedTempPath = null;
     try {
         if (!req.file) {
             return res.status(400).json({ message: 'No replacement image file provided' });
@@ -367,15 +376,50 @@ router.put('/:id/replace', authMiddleware, loadTargetImage, replaceUploadMiddlew
 
         const existingImage = req.existingImage;
         const targetMime = normalizeUploadMime(existingImage.mimeType, existingImage.originalName);
-        const verified = await verifyAndSanitizeUploadedFile(tempPath, targetMime, req.file.size);
+        const incomingMime = req.file.normalizedMimeType || normalizeUploadMime(req.file.mimetype, req.file.originalname);
+
+        // Verify uploaded file bytes against its incoming format BEFORE any conversion
+        const verified = await verifyAndSanitizeUploadedFile(tempPath, incomingMime, req.file.size);
         if (!verified.ok) {
             return res.status(400).json({ message: verified.message });
         }
 
-        // Archive keeps previous file on disk, so replacement needs quota for the incoming file size
+        let finalUploadPath = tempPath;
+        let finalSize = verified.size;
+        let convertedInfo = null;
+
+        // Internally convert PNG / JPEG / WebP into the existing source asset's format
+        if (incomingMime !== targetMime) {
+            if (!isConvertibleImageMime(targetMime) || !isConvertibleImageMime(incomingMime)) {
+                return res.status(400).json({
+                    message: `File type mismatch: cannot convert ${incomingMime} to ${targetMime}.`,
+                });
+            }
+
+            const targetTypeInfo = ALLOWED_FILE_TYPES[targetMime];
+            const incomingTypeInfo = ALLOWED_FILE_TYPES[incomingMime];
+            const targetExt = targetTypeInfo?.extensions?.[0] || path.extname(existingImage.filename) || '.bin';
+            convertedTempPath = resolveSafePath(getUserUploadDir(existingImage.userId), `.tmp-conv-${uuidv4()}${targetExt}`);
+
+            finalSize = await convertImageToTargetFormat(tempPath, targetMime, convertedTempPath);
+            const validOutput = await matchesMagicBytes(convertedTempPath, targetMime);
+            if (!validOutput) {
+                return res.status(500).json({ message: 'Converted image failed validation check' });
+            }
+
+            finalUploadPath = convertedTempPath;
+            convertedInfo = {
+                fromMimeType: incomingMime,
+                fromLabel: incomingTypeInfo?.label || incomingMime,
+                toMimeType: targetMime,
+                toLabel: targetTypeInfo?.label || targetMime,
+            };
+        }
+
+        // Archive keeps previous file on disk, so replacement needs quota for the final stored file size
         const targetPath = resolveSafePath(getUserUploadDir(existingImage.userId), existingImage.filename);
         const liveExists = fs.existsSync(targetPath);
-        const requiredDelta = liveExists ? verified.size : Math.max(0, verified.size - (existingImage.size || 0));
+        const requiredDelta = liveExists ? finalSize : Math.max(0, finalSize - (existingImage.size || 0));
         let quotaInfo = null;
 
         if (requiredDelta > 0) {
@@ -389,15 +433,27 @@ router.put('/:id/replace', authMiddleware, loadTargetImage, replaceUploadMiddlew
             quotaInfo = { usedBytes: quotaResult.usedBytes, quotaBytes: quotaResult.quotaBytes };
         }
 
-        await archiveLiveAssetAsVersion(existingImage, 'Replaced via dashboard');
-        await fs.promises.rename(tempPath, targetPath);
+        const versionNote = convertedInfo
+            ? `Replaced via dashboard (converted ${convertedInfo.fromLabel} → ${convertedInfo.toLabel})`
+            : 'Replaced via dashboard';
+        await archiveLiveAssetAsVersion(existingImage, versionNote);
+        await fs.promises.rename(finalUploadPath, targetPath);
         await invalidateTransformCache(UPLOADS_ROOT, existingImage.userId, existingImage.filename);
 
         const keepOriginalName = req.body.keepOriginalName !== 'false';
         if (!keepOriginalName && req.file.originalname) {
-            existingImage.originalName = req.file.originalname;
+            if (convertedInfo) {
+                const baseName = path.basename(req.file.originalname, path.extname(req.file.originalname));
+                const sourceExt =
+                    path.extname(existingImage.originalName || existingImage.filename) ||
+                    ALLOWED_FILE_TYPES[targetMime]?.extensions?.[0] ||
+                    '';
+                existingImage.originalName = `${baseName}${sourceExt}`;
+            } else {
+                existingImage.originalName = req.file.originalname;
+            }
         }
-        existingImage.size = verified.size;
+        existingImage.size = finalSize;
         await existingImage.save();
 
         if (!quotaInfo) {
@@ -405,15 +461,19 @@ router.put('/:id/replace', authMiddleware, loadTargetImage, replaceUploadMiddlew
         }
 
         res.json({
-            message: 'Image replaced successfully',
+            message: convertedInfo
+                ? `Asset replaced & converted (${convertedInfo.fromLabel} → ${convertedInfo.toLabel})`
+                : 'Image replaced successfully',
             image: existingImage,
             quota: quotaInfo,
+            converted: convertedInfo,
         });
     } catch (err) {
         console.error('Replace image error:', err);
         res.status(500).json({ message: err.message || 'Replace failed' });
     } finally {
         await unlinkIfExists(tempPath);
+        await unlinkIfExists(convertedTempPath);
     }
 });
 

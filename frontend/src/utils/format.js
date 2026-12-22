@@ -68,6 +68,12 @@ export function normalizeClientMime(file) {
     return mime
 }
 
+export const CONVERTIBLE_IMAGE_MIMES = ['image/png', 'image/jpeg', 'image/webp']
+
+export function isConvertibleImageMime(mime = '') {
+    return CONVERTIBLE_IMAGE_MIMES.includes(String(mime || '').toLowerCase())
+}
+
 export function isSupportedUploadFile(file) {
     const mime = normalizeClientMime(file)
     const info = ALLOWED_FILE_TYPES[mime]

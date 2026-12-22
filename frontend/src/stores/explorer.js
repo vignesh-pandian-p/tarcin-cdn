@@ -197,7 +197,7 @@ export const useExplorerStore = defineStore('explorer', () => {
         const idx = images.value.findIndex(i => i._id === imageId)
         if (idx !== -1) images.value[idx] = { ...images.value[idx], ...data.image }
         if (data?.quota) useAuthStore().updateQuota(data.quota)
-        return data.image
+        return data
     }
 
     async function moveImage(imageId, targetFolderId) {

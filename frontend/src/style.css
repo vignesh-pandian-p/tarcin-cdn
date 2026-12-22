@@ -1823,6 +1823,19 @@ a:hover {
   border-radius: var(--radius-sm);
 }
 
+.fm-replace-convert-note {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #92400e;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: var(--radius-xs);
+  padding: 7px 10px;
+}
+
 .fm-replace-checkbox {
   display: flex;
   align-items: center;

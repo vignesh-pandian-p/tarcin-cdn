@@ -5,6 +5,7 @@ const sharp = require('sharp');
 const { resolveSafePath } = require('./fileSecurity');
 
 const ALLOWED_FORMATS = new Set(['webp', 'avif', 'jpeg', 'jpg', 'png']);
+const CONVERTIBLE_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const MAX_CONCURRENT_TRANSFORMS = 4;
 let activeTransforms = 0;
 const waitQueue = [];
@@ -230,10 +231,49 @@ async function invalidateTransformCache(uploadsRoot, userId, filename) {
     }
 }
 
+function isConvertibleImageMime(mime = '') {
+    return CONVERTIBLE_IMAGE_MIMES.has(String(mime || '').toLowerCase());
+}
+
+/**
+ * Convert a verified raster image (PNG / JPEG / WebP) on disk into the target asset MIME format.
+ * Flattens alpha to solid white when converting to JPEG.
+ */
+async function convertImageToTargetFormat(sourcePath, targetMime, outputPath) {
+    const normalizedTarget = String(targetMime || '').toLowerCase();
+    if (!CONVERTIBLE_IMAGE_MIMES.has(normalizedTarget)) {
+        throw new Error(`Unsupported target conversion format: ${targetMime}`);
+    }
+
+    await acquireTransformSlot();
+    try {
+        const sourceBuf = await fs.promises.readFile(sourcePath);
+        let pipeline = sharp(sourceBuf).rotate();
+        if (normalizedTarget === 'image/jpeg') {
+            pipeline = pipeline
+                .flatten({ background: '#ffffff' })
+                .jpeg({ quality: 90, mozjpeg: true });
+        } else if (normalizedTarget === 'image/png') {
+            pipeline = pipeline.png({ compressionLevel: 8 });
+        } else {
+            pipeline = pipeline.webp({ quality: 90 });
+        }
+
+        const outBuf = await pipeline.toBuffer();
+        await fs.promises.writeFile(outputPath, outBuf);
+        return outBuf.length;
+    } finally {
+        releaseTransformSlot();
+    }
+}
+
 module.exports = {
     mimeFromExt,
     parseImageTransform,
     transformImageBuffer,
+    CONVERTIBLE_IMAGE_MIMES,
+    isConvertibleImageMime,
+    convertImageToTargetFormat,
     getCachedTransformPath,
     getOrCreateCachedTransform,
     invalidateTransformCache,
