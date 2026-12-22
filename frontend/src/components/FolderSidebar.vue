@@ -91,7 +91,7 @@
             >
               <ChevronRight :size="13" />
             </button>
-            <span v-else style="width:18px; flex-shrink:0;"></span>
+            <span v-else class="fm-tree-chevron-spacer"></span>
 
             <FolderOpen v-if="!isTrashActive && !isRecentActive && currentFolderId === f._id" :size="15" style="flex-shrink:0" />
             <Folder v-else :size="15" style="flex-shrink:0" />

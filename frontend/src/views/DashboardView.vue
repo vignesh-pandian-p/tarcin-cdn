@@ -301,23 +301,27 @@
                   <th @click="setSortBy('size')" class="fm-th-sortable">Size <span v-if="sortBy==='size'">{{ sortDir==='asc' ? '↑' : '↓' }}</span></th>
                   <th @click="setSortBy('date')" class="fm-th-sortable">Modified <span v-if="sortBy==='date'">{{ sortDir==='asc' ? '↑' : '↓' }}</span></th>
                   <th>CDN URL</th>
-                  <th>Actions</th>
+                  <th class="fm-th-actions">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="folder in sortedFolders" :key="folder._id" class="fm-table-row" @click="goToFolder(folder._id)">
                   <td></td>
                   <td class="fm-name-cell">
-                    <FolderIcon :size="18" />
-                    {{ folder.name }}
+                    <div class="fm-cell-flex">
+                      <FolderIcon :size="18" style="flex-shrink:0" />
+                      <span class="fm-cell-text">{{ folder.name }}</span>
+                    </div>
                   </td>
                   <td><span class="fm-badge">Folder</span></td>
                   <td>—</td>
-                  <td>{{ formatDate(folder.createdAt) }}</td>
+                  <td style="white-space:nowrap;">{{ formatDate(folder.createdAt) }}</td>
                   <td>—</td>
                   <td class="fm-actions-cell">
-                    <button class="fm-icon-btn" @click.stop="openRenameFolder(folder)" title="Rename"><Pencil :size="13" /></button>
-                    <button class="fm-icon-btn danger" @click.stop="confirmDeleteFolder(folder)" title="Delete"><Trash2 :size="13" /></button>
+                    <div class="fm-actions-group">
+                      <button class="fm-icon-btn" @click.stop="openRenameFolder(folder)" title="Rename"><Pencil :size="13" /></button>
+                      <button class="fm-icon-btn danger" @click.stop="confirmDeleteFolder(folder)" title="Delete"><Trash2 :size="13" /></button>
+                    </div>
                   </td>
                 </tr>
                 <tr
@@ -336,15 +340,17 @@
                     />
                   </td>
                   <td class="fm-name-cell" @click="openInspector(image)">
-                    <div class="fm-detail-thumb">
-                      <img v-if="isImageAsset(image)" :src="getPreviewUrl(image, { thumb: true })" :alt="image.originalName" loading="lazy" decoding="async" />
-                      <FileTypeCard v-else :mime-type="image.mimeType" :filename="image.originalName" :asset-type="image.assetType" compact />
+                    <div class="fm-cell-flex">
+                      <div class="fm-detail-thumb">
+                        <img v-if="isImageAsset(image)" :src="getPreviewUrl(image, { thumb: true })" :alt="image.originalName" loading="lazy" decoding="async" />
+                        <FileTypeCard v-else :mime-type="image.mimeType" :filename="image.originalName" :asset-type="image.assetType" compact />
+                      </div>
+                      <span class="fm-cell-text" :title="image.originalName">{{ image.originalName }}</span>
                     </div>
-                    {{ image.originalName }}
                   </td>
                   <td><span class="fm-badge image">{{ getFormatLabel(image.mimeType) }}</span></td>
-                  <td>{{ formatSize(image.size) }}</td>
-                  <td>{{ formatDate(image.updatedAt || image.createdAt) }}</td>
+                  <td style="white-space:nowrap;">{{ formatSize(image.size) }}</td>
+                  <td style="white-space:nowrap;">{{ formatDate(image.updatedAt || image.createdAt) }}</td>
                   <td>
                     <div class="fm-table-url-row">
                       <span class="fm-url-truncate">{{ image.cdnUrl }}</span>
@@ -359,11 +365,13 @@
                     </div>
                   </td>
                   <td class="fm-actions-cell">
-                    <button class="fm-icon-btn" @click="openInspector(image)" title="Preview"><Maximize2 :size="13" /></button>
-                    <button class="fm-icon-btn" @click="openReplaceImage(image)" title="Replace Asset (Same URL)"><RefreshCw :size="13" /></button>
-                    <button class="fm-icon-btn" @click="openRenameImage(image)" title="Rename"><Pencil :size="13" /></button>
-                    <button class="fm-icon-btn" @click="openMoveImage(image)" title="Move"><FolderInput :size="13" /></button>
-                    <button class="fm-icon-btn danger" @click="confirmDeleteImage(image)" title="Delete"><Trash2 :size="13" /></button>
+                    <div class="fm-actions-group">
+                      <button class="fm-icon-btn" @click="openInspector(image)" title="Preview"><Maximize2 :size="13" /></button>
+                      <button class="fm-icon-btn" @click="openReplaceImage(image)" title="Replace Asset (Same URL)"><RefreshCw :size="13" /></button>
+                      <button class="fm-icon-btn" @click="openRenameImage(image)" title="Rename"><Pencil :size="13" /></button>
+                      <button class="fm-icon-btn" @click="openMoveImage(image)" title="Move"><FolderInput :size="13" /></button>
+                      <button class="fm-icon-btn danger" @click="confirmDeleteImage(image)" title="Delete"><Trash2 :size="13" /></button>
+                    </div>
                   </td>
                 </tr>
               </tbody>

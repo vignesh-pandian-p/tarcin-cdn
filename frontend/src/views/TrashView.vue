@@ -80,48 +80,56 @@
                   <th>Original Location</th>
                   <th>Size</th>
                   <th>Deleted</th>
-                  <th>Actions</th>
+                  <th class="fm-th-actions">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="f in trashStore.folders" :key="f._id" class="fm-table-row">
                   <td class="fm-name-cell" style="cursor:default">
-                    <FolderIcon :size="18" />
-                    {{ f.name }}
+                    <div class="fm-cell-flex">
+                      <FolderIcon :size="18" style="flex-shrink:0" />
+                      <span class="fm-cell-text">{{ f.name }}</span>
+                    </div>
                   </td>
                   <td><span class="fm-badge">Folder</span></td>
                   <td style="font-size:12px; color:var(--text-muted)">{{ f.originalPath || 'Root' }}</td>
                   <td>—</td>
-                  <td style="font-size:12.5px; color:var(--text-muted)">{{ formatDate(f.trashedAt) }}</td>
+                  <td style="font-size:12.5px; color:var(--text-muted); white-space:nowrap;">{{ formatDate(f.trashedAt) }}</td>
                   <td class="fm-actions-cell">
-                    <button class="fm-btn fm-btn-ghost fm-btn-sm" @click="handleRestoreFolder(f)">
-                      <RotateCcw :size="12" /> Restore
-                    </button>
-                    <button class="fm-icon-btn danger" title="Delete Forever" @click="openPermanentDelete('folder', f)">
-                      <Trash2 :size="13" />
-                    </button>
+                    <div class="fm-actions-group">
+                      <button class="fm-btn fm-btn-ghost fm-btn-sm" @click="handleRestoreFolder(f)">
+                        <RotateCcw :size="12" /> Restore
+                      </button>
+                      <button class="fm-icon-btn danger" title="Delete Forever" @click="openPermanentDelete('folder', f)">
+                        <Trash2 :size="13" />
+                      </button>
+                    </div>
                   </td>
                 </tr>
 
                 <tr v-for="img in trashStore.images" :key="img._id" class="fm-table-row">
                   <td class="fm-name-cell" style="cursor:default">
-                    <div class="fm-detail-thumb">
-                      <img v-if="isImageAsset(img)" :src="getPreviewUrl(img, { thumb: true })" :alt="img.originalName" />
-                      <FileTypeCard v-else :mime-type="img.mimeType" :filename="img.originalName" :asset-type="img.assetType" compact />
+                    <div class="fm-cell-flex">
+                      <div class="fm-detail-thumb">
+                        <img v-if="isImageAsset(img)" :src="getPreviewUrl(img, { thumb: true })" :alt="img.originalName" loading="lazy" decoding="async" />
+                        <FileTypeCard v-else :mime-type="img.mimeType" :filename="img.originalName" :asset-type="img.assetType" compact />
+                      </div>
+                      <span class="fm-cell-text" :title="img.originalName">{{ img.originalName }}</span>
                     </div>
-                    {{ img.originalName }}
                   </td>
                   <td><span class="fm-badge image">{{ getFormatLabel(img.mimeType) }}</span></td>
                   <td style="font-size:12px; color:var(--text-muted)">{{ img.originalPath || 'Root' }}</td>
-                  <td>{{ formatSize(img.size) }}</td>
-                  <td style="font-size:12.5px; color:var(--text-muted)">{{ formatDate(img.trashedAt) }}</td>
+                  <td style="white-space:nowrap;">{{ formatSize(img.size) }}</td>
+                  <td style="font-size:12.5px; color:var(--text-muted); white-space:nowrap;">{{ formatDate(img.trashedAt) }}</td>
                   <td class="fm-actions-cell">
-                    <button class="fm-btn fm-btn-ghost fm-btn-sm" @click="handleRestoreImage(img)">
-                      <RotateCcw :size="12" /> Restore
-                    </button>
-                    <button class="fm-icon-btn danger" title="Delete Forever" @click="openPermanentDelete('image', img)">
-                      <Trash2 :size="13" />
-                    </button>
+                    <div class="fm-actions-group">
+                      <button class="fm-btn fm-btn-ghost fm-btn-sm" @click="handleRestoreImage(img)">
+                        <RotateCcw :size="12" /> Restore
+                      </button>
+                      <button class="fm-icon-btn danger" title="Delete Forever" @click="openPermanentDelete('image', img)">
+                        <Trash2 :size="13" />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               </tbody>

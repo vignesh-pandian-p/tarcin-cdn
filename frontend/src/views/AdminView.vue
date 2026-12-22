@@ -85,7 +85,7 @@
               <th>Images</th>
               <th>Storage</th>
               <th>Joined</th>
-              <th>Actions</th>
+              <th class="fm-th-actions">Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -96,9 +96,11 @@
             </tr>
             <tr v-for="u in filteredUsers" :key="u._id" class="fm-table-row">
               <td class="fm-name-cell" style="cursor:default">
-                <div class="admin-avatar-sm">{{ u.username[0].toUpperCase() }}</div>
-                <span style="font-weight:600">{{ u.username }}</span>
-                <span v-if="u._id === authStore.user?._id" class="admin-you-badge">you</span>
+                <div class="fm-cell-flex">
+                  <div class="admin-avatar-sm">{{ u.username[0].toUpperCase() }}</div>
+                  <span style="font-weight:600">{{ u.username }}</span>
+                  <span v-if="u._id === authStore.user?._id" class="admin-you-badge">you</span>
+                </div>
               </td>
               <td style="color:var(--text-muted)">{{ u.email }}</td>
               <td>
@@ -126,22 +128,24 @@
                   </div>
                 </div>
               </td>
-              <td style="font-size:12.5px; color:var(--text-muted)">{{ formatDate(u.createdAt) }}</td>
+              <td style="font-size:12.5px; color:var(--text-muted); white-space:nowrap;">{{ formatDate(u.createdAt) }}</td>
               <td class="fm-actions-cell">
-                <button class="fm-icon-btn" title="Edit Storage Quota" @click="openQuotaModal(u)">
-                  <HardDrive :size="13" />
-                </button>
-                <button class="fm-icon-btn" title="Reset Password" @click="openResetPassword(u)">
-                  <KeyRound :size="13" />
-                </button>
-                <button
-                  class="fm-icon-btn danger"
-                  title="Delete User"
-                  :disabled="u._id === authStore.user?._id"
-                  @click="openDeleteUser(u)"
-                >
-                  <Trash2 :size="13" />
-                </button>
+                <div class="fm-actions-group">
+                  <button class="fm-icon-btn" title="Edit Storage Quota" @click="openQuotaModal(u)">
+                    <HardDrive :size="13" />
+                  </button>
+                  <button class="fm-icon-btn" title="Reset Password" @click="openResetPassword(u)">
+                    <KeyRound :size="13" />
+                  </button>
+                  <button
+                    class="fm-icon-btn danger"
+                    title="Delete User"
+                    :disabled="u._id === authStore.user?._id"
+                    @click="openDeleteUser(u)"
+                  >
+                    <Trash2 :size="13" />
+                  </button>
+                </div>
               </td>
             </tr>
           </tbody>
