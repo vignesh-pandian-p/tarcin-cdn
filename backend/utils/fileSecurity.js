@@ -193,29 +193,56 @@ async function matchesMagicBytes(filePath, mimeType) {
 }
 
 /**
- * Strip scriptable elements, event handlers, and dangerous URIs from SVG markup.
+ * Sanitize a display filename: strip directory prefixes, control chars, angle brackets, and clamp length.
+ */
+function sanitizeOriginalFilename(rawName = '') {
+    const base = path.basename(String(rawName || 'asset')).replace(/[\u0000-\u001F\u007F<>]/g, '').trim();
+    const clean = base || 'asset';
+    if (clean.length <= 200) return clean;
+    const ext = path.extname(clean).slice(0, 20);
+    return `${clean.slice(0, 200 - ext.length)}${ext}`;
+}
+
+const MAX_SVG_BYTES = 10 * 1024 * 1024;
+const DANGEROUS_SVG_TAGS = 'script|foreignObject|iframe|object|embed|applet|meta|base|animate|animateTransform|animateMotion|set|handler|listener';
+
+/**
+ * Strip scriptable elements, SMIL animation/event payloads, event handlers, and dangerous URIs from SVG markup.
  */
 function sanitizeSvgContent(rawSvg) {
-    if (typeof rawSvg !== 'string' || rawSvg.includes('\u0000')) {
+    if (typeof rawSvg !== 'string' || rawSvg.includes('\u0000') || Buffer.byteLength(rawSvg, 'utf8') > MAX_SVG_BYTES) {
         return null;
     }
 
-    const cleaned = rawSvg
+    let cleaned = rawSvg
         .replace(/^\uFEFF/, '')
-        .replace(/<\?xml-stylesheet[\s\S]*?\?>/gi, '')
-        .replace(/<\s*(script|foreignObject|iframe|object|embed|applet|meta|base)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, '')
-        .replace(/<\s*(script|foreignObject|iframe|object|embed|applet|meta|base)\b[^>]*\/?\s*>/gi, '')
-        .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+        .replace(/<\?xml-stylesheet[\s\S]*?\?>/gi, '');
+
+    const pairedTagRe = new RegExp(`<\\s*(${DANGEROUS_SVG_TAGS})\\b[^>]*>[\\s\\S]*?<\\s*\\/\\s*\\1\\s*>`, 'gi');
+    const singleTagRe = new RegExp(`<\\s*\\/?\\s*(?:${DANGEROUS_SVG_TAGS})\\b[^>]*\\/?\\s*>`, 'gi');
+
+    let prev;
+    let passes = 0;
+    do {
+        prev = cleaned;
+        cleaned = cleaned.replace(pairedTagRe, '').replace(singleTagRe, '');
+        passes++;
+    } while (cleaned !== prev && passes < 5);
+
+    cleaned = cleaned
+        .replace(/(^|[\s/])on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, (_, sep) => (sep === '/' ? ' ' : sep))
         .replace(
             /\b(href|xlink:href|src|action|formaction)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
             (match, attr, dq, sq, bare) => {
                 const val = (dq ?? sq ?? bare ?? '').trim();
                 const normalized = val.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
+                if (normalized.startsWith('data:')) {
+                    const safeRasterData = /^data:image\/(?:png|jpeg|jpg|gif|webp);base64,/i.test(normalized);
+                    return safeRasterData ? match : `${attr}="#"`;
+                }
                 if (
                     normalized.startsWith('javascript:') ||
-                    normalized.startsWith('vbscript:') ||
-                    normalized.startsWith('data:text/html') ||
-                    normalized.startsWith('data:application/')
+                    normalized.startsWith('vbscript:')
                 ) {
                     return `${attr}="#"`;
                 }
@@ -223,7 +250,7 @@ function sanitizeSvgContent(rawSvg) {
             }
         )
         .replace(/expression\s*\([^)]*\)/gi, '')
-        .replace(/url\s*\(\s*['"]?\s*(?:javascript|vbscript):[^)]*\)/gi, 'url(#)');
+        .replace(/url\s*\(\s*['"]?\s*(?:javascript|vbscript|data):[^)]*\)/gi, 'url(#)');
 
     const withoutComments = cleaned.replace(/<!--[\s\S]*?-->/g, '').trimStart();
     if (!/^(<\?xml[\s\S]*?\?>\s*)?(<!DOCTYPE[\s\S]*?>\s*)?<svg[\s>]/i.test(withoutComments)) {
@@ -237,6 +264,10 @@ function sanitizeSvgContent(rawSvg) {
  * Sanitize an SVG file on disk in-place and return its new byte size.
  */
 async function sanitizeSvgFile(filePath) {
+    const stat = await fs.promises.stat(filePath);
+    if (stat.size > MAX_SVG_BYTES) {
+        return null;
+    }
     const raw = await fs.promises.readFile(filePath, 'utf8');
     const cleaned = sanitizeSvgContent(raw);
     if (!cleaned) {
@@ -251,6 +282,7 @@ module.exports = {
     ALLOWED_IMAGE_TYPES,
     ALLOWED_FILE_TYPES,
     normalizeUploadMime,
+    sanitizeOriginalFilename,
     resolveSafePath,
     matchesMagicBytes,
     sanitizeSvgContent,

@@ -13,21 +13,24 @@ const router = express.Router();
 // POST /api/folders — Create folder
 router.post('/', authMiddleware, async (req, res) => {
     try {
-        const { name, parentId } = req.body;
-        if (!name || !String(name).trim()) {
+        if (typeof req.body?.name !== 'string' || !req.body.name.trim()) {
             return res.status(400).json({ message: 'Folder name is required' });
         }
+        const { parentId } = req.body;
 
         const hasParent = parentId !== undefined && parentId !== null && parentId !== '' && parentId !== 'null';
         if (hasParent) {
-            if (!mongoose.Types.ObjectId.isValid(parentId)) {
+            if (typeof parentId !== 'string' || !mongoose.Types.ObjectId.isValid(parentId)) {
                 return res.status(400).json({ message: 'Invalid parentId' });
             }
             const parent = await Folder.findOne({ _id: parentId, userId: req.user.userId, isTrashed: { $ne: true } });
             if (!parent) return res.status(404).json({ message: 'Parent folder not found' });
         }
 
-        const trimmedName = String(name).trim();
+        const trimmedName = req.body.name.replace(/[\u0000-\u001F\u007F]/g, '').trim();
+        if (!trimmedName || trimmedName.length > 120) {
+            return res.status(400).json({ message: 'Folder name must be between 1 and 120 characters' });
+        }
         const resolvedParentId = hasParent ? parentId : null;
 
         // Check no duplicate name in same parent among active folders
@@ -60,7 +63,7 @@ router.get('/', authMiddleware, async (req, res) => {
     try {
         const rawParentId = req.query.parentId;
         const isRoot = rawParentId === undefined || rawParentId === 'null' || rawParentId === '';
-        if (!isRoot && !mongoose.Types.ObjectId.isValid(rawParentId)) {
+        if (!isRoot && (typeof rawParentId !== 'string' || !mongoose.Types.ObjectId.isValid(rawParentId))) {
             return res.status(400).json({ message: 'Invalid parentId' });
         }
 
@@ -113,15 +116,17 @@ router.patch('/:id', authMiddleware, async (req, res) => {
         if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
             return res.status(404).json({ message: 'Folder not found' });
         }
-        const { name } = req.body;
-        if (!name || !String(name).trim()) {
+        if (typeof req.body?.name !== 'string' || !req.body.name.trim()) {
             return res.status(400).json({ message: 'Folder name is required' });
         }
 
         const folder = await Folder.findOne({ _id: req.params.id, userId: req.user.userId, isTrashed: { $ne: true } });
         if (!folder) return res.status(404).json({ message: 'Folder not found' });
 
-        const trimmedName = String(name).trim();
+        const trimmedName = req.body.name.replace(/[\u0000-\u001F\u007F]/g, '').trim();
+        if (!trimmedName || trimmedName.length > 120) {
+            return res.status(400).json({ message: 'Folder name must be between 1 and 120 characters' });
+        }
 
         // Check no duplicate name in same parent
         const existing = await Folder.findOne({

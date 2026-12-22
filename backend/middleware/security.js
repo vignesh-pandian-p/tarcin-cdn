@@ -10,19 +10,24 @@ function securityHeaders(req, res, next) {
     next();
 }
 
+const MAX_TRACKED_IPS = 10000;
+
 /**
  * Lightweight in-memory fixed-window rate limiter keyed by client IP.
  */
 function createRateLimiter({ windowMs, max, message }) {
     const hits = new Map();
 
-    const cleanupTimer = setInterval(() => {
-        const now = Date.now();
+    function purgeExpired(now) {
         for (const [key, entry] of hits.entries()) {
             if (entry.resetAt <= now) {
                 hits.delete(key);
             }
         }
+    }
+
+    const cleanupTimer = setInterval(() => {
+        purgeExpired(Date.now());
     }, windowMs);
     if (typeof cleanupTimer.unref === 'function') {
         cleanupTimer.unref();
@@ -34,6 +39,13 @@ function createRateLimiter({ windowMs, max, message }) {
         let entry = hits.get(key);
 
         if (!entry || entry.resetAt <= now) {
+            if (!entry && hits.size >= MAX_TRACKED_IPS) {
+                purgeExpired(now);
+                if (hits.size >= MAX_TRACKED_IPS) {
+                    const oldestKey = hits.keys().next().value;
+                    if (oldestKey !== undefined) hits.delete(oldestKey);
+                }
+            }
             entry = { count: 0, resetAt: now + windowMs };
             hits.set(key, entry);
         }

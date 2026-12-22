@@ -11,6 +11,7 @@ const AssetVersion = require('../models/AssetVersion');
 const {
     ALLOWED_FILE_TYPES,
     normalizeUploadMime,
+    sanitizeOriginalFilename,
     resolveSafePath,
     matchesMagicBytes,
     sanitizeSvgFile,
@@ -177,7 +178,7 @@ async function resolveOwnedFolderId(rawFolderId, userId) {
     if (rawFolderId === undefined || rawFolderId === null || rawFolderId === '' || rawFolderId === 'null') {
         return { folderId: null };
     }
-    if (!mongoose.Types.ObjectId.isValid(rawFolderId)) {
+    if (typeof rawFolderId !== 'string' || !mongoose.Types.ObjectId.isValid(rawFolderId)) {
         return { status: 400, message: 'Invalid folderId' };
     }
     const folder = await Folder.findOne({ _id: rawFolderId, userId, isTrashed: { $ne: true } }).select('_id');
@@ -262,12 +263,14 @@ router.post('/upload', authMiddleware, uploadMiddleware, async (req, res) => {
             });
         }
 
-        const cdnUrl = `${process.env.CDN_BASE_URL}/${req.user.userId}/${req.file.filename}`;
+        const cdnBase = String(process.env.CDN_BASE_URL || '').replace(/\/+$/, '');
+        const cdnUrl = `${cdnBase}/${req.user.userId}/${req.file.filename}`;
+        const safeOriginalName = sanitizeOriginalFilename(req.file.originalname);
 
         const image = new Image({
             userId: req.user.userId,
             filename: req.file.filename,
-            originalName: req.file.originalname,
+            originalName: safeOriginalName,
             mimeType: effectiveMime,
             assetType: typeInfo?.category || 'image',
             size: verified.size,
@@ -348,7 +351,7 @@ router.get('/', authMiddleware, async (req, res) => {
 
         const rawFolderId = req.query.folderId;
         const isRoot = rawFolderId === undefined || rawFolderId === 'null' || rawFolderId === '';
-        if (!isRoot && !mongoose.Types.ObjectId.isValid(rawFolderId)) {
+        if (!isRoot && (typeof rawFolderId !== 'string' || !mongoose.Types.ObjectId.isValid(rawFolderId))) {
             return res.status(400).json({ message: 'Invalid folderId' });
         }
 
@@ -442,15 +445,16 @@ router.put('/:id/replace', authMiddleware, loadTargetImage, replaceUploadMiddlew
 
         const keepOriginalName = req.body.keepOriginalName !== 'false';
         if (!keepOriginalName && req.file.originalname) {
+            const safeIncomingName = sanitizeOriginalFilename(req.file.originalname);
             if (convertedInfo) {
-                const baseName = path.basename(req.file.originalname, path.extname(req.file.originalname));
+                const baseName = path.basename(safeIncomingName, path.extname(safeIncomingName)) || 'asset';
                 const sourceExt =
                     path.extname(existingImage.originalName || existingImage.filename) ||
                     ALLOWED_FILE_TYPES[targetMime]?.extensions?.[0] ||
                     '';
-                existingImage.originalName = `${baseName}${sourceExt}`;
+                existingImage.originalName = sanitizeOriginalFilename(`${baseName}${sourceExt}`);
             } else {
-                existingImage.originalName = req.file.originalname;
+                existingImage.originalName = safeIncomingName;
             }
         }
         existingImage.size = finalSize;
@@ -568,14 +572,14 @@ router.patch('/:id', authMiddleware, async (req, res) => {
             return res.status(404).json({ message: 'Image not found' });
         }
         const { originalName } = req.body;
-        if (!originalName || !String(originalName).trim()) {
+        if (typeof originalName !== 'string' || !originalName.trim()) {
             return res.status(400).json({ message: 'Image name is required' });
         }
 
         const image = await Image.findOne({ _id: req.params.id, userId: req.user.userId, isTrashed: { $ne: true } });
         if (!image) return res.status(404).json({ message: 'Image not found' });
 
-        image.originalName = String(originalName).trim();
+        image.originalName = sanitizeOriginalFilename(originalName);
         await image.save();
 
         res.json({ message: 'Image renamed', image });

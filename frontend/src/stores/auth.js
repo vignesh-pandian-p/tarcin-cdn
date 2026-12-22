@@ -2,9 +2,18 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import api from '../api/axios'
 
+function readStoredUser() {
+    try {
+        return JSON.parse(localStorage.getItem('cdn_user') || 'null')
+    } catch {
+        localStorage.removeItem('cdn_user')
+        return null
+    }
+}
+
 export const useAuthStore = defineStore('auth', () => {
     const token = ref(localStorage.getItem('cdn_token') || null)
-    const user = ref(JSON.parse(localStorage.getItem('cdn_user') || 'null'))
+    const user = ref(readStoredUser())
 
     const isLoggedIn = computed(() => !!token.value)
     const isAdmin = computed(() => user.value?.role === 'admin')

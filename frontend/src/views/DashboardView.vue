@@ -1015,7 +1015,11 @@ function copyAssetText(text, id, label = 'URL') {
     toastStore.error('Could not copy to clipboard')
   })
 }
-function openImage(url) { window.open(url, '_blank', 'noopener,noreferrer') }
+function openImage(url) {
+  if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
+    window.open(url, '_blank', 'noopener,noreferrer')
+  }
+}
 function handleLogout() { authStore.logout(); router.push('/login') }
 
 function onKeyDown(e) {

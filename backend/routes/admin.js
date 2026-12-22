@@ -74,14 +74,14 @@ router.post('/users', async (req, res) => {
         if (!username || !email || !password) {
             return res.status(400).json({ message: 'Username, email, and password are required' });
         }
-        if (username.length < 3) {
-            return res.status(400).json({ message: 'Username must be at least 3 characters' });
+        if (username.length < 3 || username.length > 50) {
+            return res.status(400).json({ message: 'Username must be between 3 and 50 characters' });
         }
-        if (!EMAIL_REGEX.test(email)) {
+        if (email.length > 254 || !EMAIL_REGEX.test(email)) {
             return res.status(400).json({ message: 'Please provide a valid email address' });
         }
-        if (password.length < 6) {
-            return res.status(400).json({ message: 'Password must be at least 6 characters' });
+        if (password.length < 6 || password.length > 128) {
+            return res.status(400).json({ message: 'Password must be between 6 and 128 characters' });
         }
         if (role !== undefined && role !== 'admin' && role !== 'user') {
             return res.status(400).json({ message: 'Role must be either "user" or "admin"' });
@@ -135,8 +135,9 @@ router.patch('/users/:id/quota', async (req, res) => {
 
         const quotaBytes = Number(req.body?.quotaBytes);
         const MIN_QUOTA = 10 * 1024 * 1024; // 10 MB minimum
-        if (!Number.isFinite(quotaBytes) || quotaBytes < MIN_QUOTA) {
-            return res.status(400).json({ message: 'Quota must be at least 10 MB' });
+        const MAX_QUOTA = 1024 * 1024 * 1024 * 1024; // 1 TB maximum
+        if (!Number.isFinite(quotaBytes) || quotaBytes < MIN_QUOTA || quotaBytes > MAX_QUOTA) {
+            return res.status(400).json({ message: 'Quota must be between 10 MB and 1 TB' });
         }
 
         const user = await User.findById(req.params.id);
@@ -204,8 +205,8 @@ router.put('/users/:id/password', async (req, res) => {
         }
 
         const password = typeof req.body?.password === 'string' ? req.body.password : '';
-        if (!password || password.length < 6) {
-            return res.status(400).json({ message: 'Password must be at least 6 characters' });
+        if (!password || password.length < 6 || password.length > 128) {
+            return res.status(400).json({ message: 'Password must be between 6 and 128 characters' });
         }
 
         const user = await User.findById(req.params.id);
@@ -241,10 +242,14 @@ router.delete('/users/:id', async (req, res) => {
         await AssetVersion.deleteMany({ userId: user.userId });
         await Folder.deleteMany({ userId: user.userId });
 
-        // Delete upload folder from disk
+        // Delete upload folder and cached transforms from disk
         const userFolder = resolveSafePath(UPLOADS_ROOT, String(user.userId));
         if (fs.existsSync(userFolder)) {
             fs.rmSync(userFolder, { recursive: true, force: true });
+        }
+        const userTxCache = resolveSafePath(UPLOADS_ROOT, '.tx-cache', String(user.userId));
+        if (fs.existsSync(userTxCache)) {
+            fs.rmSync(userTxCache, { recursive: true, force: true });
         }
 
         // Delete user

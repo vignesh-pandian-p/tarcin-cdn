@@ -23,6 +23,9 @@ router.post('/login', async (req, res) => {
         if (!email || !password) {
             return res.status(400).json({ message: 'Email and password are required' });
         }
+        if (email.length > 254 || password.length > 128) {
+            return res.status(401).json({ message: 'Invalid email or password' });
+        }
 
         const user = await User.findOne({ email });
         if (!user) {
@@ -44,7 +47,7 @@ router.post('/login', async (req, res) => {
                 role: user.role,
             },
             process.env.JWT_SECRET,
-            { expiresIn: '7d' }
+            { algorithm: 'HS256', expiresIn: '7d' }
         );
 
         res.json({

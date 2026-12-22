@@ -11,8 +11,11 @@ const authMiddleware = async (req, res, next) => {
 
         const token = authHeader.split(' ')[1];
 
-        // Personal API token authentication (tcdn_...)
+        // Personal API token authentication (tcdn_<48 hex chars>)
         if (token.startsWith('tcdn_')) {
+            if (!/^tcdn_[a-f0-9]{48}$/i.test(token)) {
+                return res.status(401).json({ message: 'Invalid or revoked API token' });
+            }
             const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
             const user = await User.findOne({
                 apiTokens: { $elemMatch: { tokenHash, revokedAt: null } },
@@ -37,8 +40,8 @@ const authMiddleware = async (req, res, next) => {
             return next();
         }
 
-        // Interactive JWT authentication
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        // Interactive JWT authentication (pin algorithm to HS256)
+        const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
 
         const user = await User.findById(decoded._id).select('userId username role');
         if (!user) {

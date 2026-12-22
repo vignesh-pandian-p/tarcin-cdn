@@ -42,8 +42,14 @@ const router = createRouter({
     routes,
 })
 
-function isSafeRedirect(target) {
-    return typeof target === 'string' && target.startsWith('/') && !target.startsWith('//')
+export function isSafeRedirect(target) {
+    return (
+        typeof target === 'string' &&
+        target.startsWith('/') &&
+        !target.startsWith('//') &&
+        !target.startsWith('/\\') &&
+        !/[\r\n\u0000]/.test(target)
+    )
 }
 
 router.beforeEach((to) => {

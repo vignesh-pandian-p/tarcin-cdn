@@ -174,8 +174,13 @@ const sharePageUrl = computed(() => {
 
 const htmlTag = computed(() => {
   if (!props.image) return ''
-  const safeAlt = (props.image.originalName || 'image').replace(/"/g, '&quot;')
-  return `<img src="${props.image.cdnUrl}" alt="${safeAlt}" />`
+  const safeAlt = String(props.image.originalName || 'image')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+  const safeUrl = String(props.image.cdnUrl || '').replace(/"/g, '%22')
+  return `<img src="${safeUrl}" alt="${safeAlt}" />`
 })
 
 const markdownTag = computed(() => {
