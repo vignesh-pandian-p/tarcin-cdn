@@ -189,7 +189,7 @@ import FolderSidebar from '../components/FolderSidebar.vue'
 import FolderIcon from '../components/FolderIcon.vue'
 import FileTypeCard from '../components/FileTypeCard.vue'
 import { formatSize, formatDate, getPreviewUrl, getFormatLabel, isImageAsset } from '../utils/format'
-import { Trash2, ArrowLeft, RotateCcw, Loader2 } from 'lucide-vue-next'
+import { Trash2, ArrowLeft, RotateCcw, Loader2 } from '@lucide/vue'
 
 const router = useRouter()
 const authStore = useAuthStore()

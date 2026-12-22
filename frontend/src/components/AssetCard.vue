@@ -81,7 +81,7 @@
 
 <script setup>
 import { ref, computed, watch } from 'vue'
-import { Maximize2, Check, Link2, RefreshCw, Pencil, FolderInput, Trash2 } from 'lucide-vue-next'
+import { Maximize2, Check, Link2, RefreshCw, Pencil, FolderInput, Trash2 } from '@lucide/vue'
 import FileTypeCard from './FileTypeCard.vue'
 import { formatSize, formatDate, getPreviewUrl, getFormatLabel, isImageAsset } from '../utils/format'
 

@@ -158,7 +158,7 @@ import api from '../api/axios'
 import {
   Mail, Lock, LogIn, AlertCircle, Eye, EyeOff,
   Zap, Shield, Globe, Cpu, Bot
-} from 'lucide-vue-next'
+} from '@lucide/vue'
 
 const router = useRouter()
 const route = useRoute()

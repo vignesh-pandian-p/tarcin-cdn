@@ -80,7 +80,7 @@
 
 <script setup>
 import { useAuthStore } from '../stores/auth'
-import { Menu, Search, X, Shield, LayoutGrid, LogOut, KeyRound } from 'lucide-vue-next'
+import { Menu, Search, X, Shield, LayoutGrid, LogOut, KeyRound } from '@lucide/vue'
 
 defineProps({
   showMenuToggle: { type: Boolean, default: false },

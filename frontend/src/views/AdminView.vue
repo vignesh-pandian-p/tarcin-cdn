@@ -270,7 +270,7 @@ import api from '../api/axios'
 import {
   ImageIcon, Users, User, UserCheck, UserPlus, HardDrive,
   Loader2, AlertCircle, Trash2, KeyRound, Mail, Lock, Database, Search, X
-} from 'lucide-vue-next'
+} from '@lucide/vue'
 
 const router = useRouter()
 const authStore = useAuthStore()

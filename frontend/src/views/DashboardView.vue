@@ -566,7 +566,7 @@ import {
   ChevronRight, Upload, LayoutGrid, Grid3x3, Table2, Loader2,
   AlertCircle, Pencil, Trash2, Link2, Check, ArrowUpDown, ArrowUp,
   ArrowDown, RefreshCw, Search, X, Maximize2, CheckSquare
-} from 'lucide-vue-next'
+} from '@lucide/vue'
 
 const router = useRouter()
 const route = useRoute()

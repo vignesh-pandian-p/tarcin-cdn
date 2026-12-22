@@ -135,7 +135,7 @@ import { ref, computed, watch } from 'vue'
 import {
   Upload, FolderPlus, HardDrive, Folder, FolderOpen, ImageIcon, Database,
   Trash2, Clock, ChevronRight, PanelLeftClose, PanelLeftOpen
-} from 'lucide-vue-next'
+} from '@lucide/vue'
 import { formatSize } from '../utils/format'
 
 const props = defineProps({

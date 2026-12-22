@@ -21,7 +21,7 @@
 
 <script setup>
 import { useToastStore } from '../stores/toast'
-import { CheckCircle2, AlertCircle, Info, X } from 'lucide-vue-next'
+import { CheckCircle2, AlertCircle, Info, X } from '@lucide/vue'
 
 const toastStore = useToastStore()
 </script>

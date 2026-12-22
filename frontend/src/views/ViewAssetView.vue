@@ -89,7 +89,7 @@ import api from '../api/axios'
 import { useToastStore } from '../stores/toast'
 import FileTypeCard from '../components/FileTypeCard.vue'
 import { formatSize, formatDate, getPreviewUrl, getFormatLabel, getAssetCategory } from '../utils/format'
-import { Link2, Check, Download, Loader2, AlertCircle } from 'lucide-vue-next'
+import { Link2, Check, Download, Loader2, AlertCircle } from '@lucide/vue'
 
 const route = useRoute()
 const router = useRouter()

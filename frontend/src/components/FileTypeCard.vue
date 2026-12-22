@@ -16,7 +16,7 @@
 
 <script setup>
 import { computed } from 'vue'
-import { FileText, Film, Music, FileSpreadsheet, FileCode, File } from 'lucide-vue-next'
+import { FileText, Film, Music, FileSpreadsheet, FileCode, File } from '@lucide/vue'
 import { getAssetCategory, getFileExtension, getFormatLabel } from '../utils/format'
 
 const props = defineProps({

@@ -9,7 +9,7 @@ export default defineConfig({
       output: {
         manualChunks: {
           vendor: ['vue', 'vue-router', 'pinia', 'axios'],
-          icons: ['lucide-vue-next'],
+          icons: ['@lucide/vue'],
         },
       },
     },

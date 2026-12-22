@@ -155,7 +155,7 @@
 
 <script setup>
 import { ref, computed, watch, onUnmounted } from 'vue'
-import { RefreshCw, Link2, Upload, AlertCircle, Loader2, History, RotateCcw, Trash2, X } from 'lucide-vue-next'
+import { RefreshCw, Link2, Upload, AlertCircle, Loader2, History, RotateCcw, Trash2, X } from '@lucide/vue'
 import FileTypeCard from './FileTypeCard.vue'
 import api from '../api/axios'
 import { useToastStore } from '../stores/toast'

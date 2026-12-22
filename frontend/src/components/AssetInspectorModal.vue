@@ -131,7 +131,7 @@ import { ref, computed, watch } from 'vue'
 import {
   ImageIcon, X, Link2, Share2, Code, FileText, ExternalLink, Download,
   RefreshCw, Pencil, FolderInput, Trash2, QrCode
-} from 'lucide-vue-next'
+} from '@lucide/vue'
 import FileTypeCard from './FileTypeCard.vue'
 import { formatSize, formatDate, getPreviewUrl, getFormatLabel, getAssetCategory } from '../utils/format'
 

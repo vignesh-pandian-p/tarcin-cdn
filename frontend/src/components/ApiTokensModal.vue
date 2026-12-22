@@ -94,7 +94,7 @@
 
 <script setup>
 import { ref, computed, watch } from 'vue'
-import { KeyRound, X, Plus, Copy, Trash2, AlertCircle, Loader2 } from 'lucide-vue-next'
+import { KeyRound, X, Plus, Copy, Trash2, AlertCircle, Loader2 } from '@lucide/vue'
 import api from '../api/axios'
 import { useToastStore } from '../stores/toast'
 import { formatDate } from '../utils/format'
